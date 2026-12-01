@@ -1,0 +1,37 @@
+package com.worksphere.task.mapper;
+
+import com.worksphere.task.dto.TaskResponse;
+import com.worksphere.task.entity.Task;
+import java.util.UUID;
+import org.springframework.stereotype.Component;
+
+@Component
+public class TaskMapper {
+
+    public TaskResponse toResponse(Task task) {
+        UUID stageId = task.getStage() != null ? task.getStage().getId() : null;
+        boolean stageDone = task.getStage() != null && task.getStage().isDone();
+        String statusLabel = task.getStage() != null ? task.getStage().getName() : task.getStatus();
+
+        return new TaskResponse(
+                task.getId(),
+                task.getProject().getId(),
+                task.getProject().getName(),
+                stageId,
+                stageDone,
+                task.getTitle(),
+                task.getDescription(),
+                statusLabel,
+                task.getPriority(),
+                task.getDueDate(),
+                task.getAssignee() != null ? task.getAssignee().getId() : null,
+                task.getAssignee() != null ? task.getAssignee().getName() : null,
+                task.getAssignee() != null ? task.getAssignee().getEmail() : null,
+                task.getCreatedBy().getId(),
+                task.getCreatedBy().getName(),
+                task.getVersion(),
+                task.getCreatedAt(),
+                task.getUpdatedAt()
+        );
+    }
+}

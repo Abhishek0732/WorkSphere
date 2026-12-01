@@ -1,0 +1,172 @@
+package com.worksphere.auth.service;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import com.worksphere.auth.dto.AuthResult;
+import com.worksphere.auth.dto.LoginRequest;
+import com.worksphere.auth.dto.RegisterRequest;
+import com.worksphere.auth.entity.RefreshToken;
+import com.worksphere.auth.repository.RefreshTokenRepository;
+import com.worksphere.common.exception.ConflictException;
+import com.worksphere.common.exception.UnauthorizedException;
+import com.worksphere.security.JwtService;
+import com.worksphere.security.UserPrincipal;
+import com.worksphere.user.entity.User;
+import com.worksphere.user.enums.Role;
+import com.worksphere.user.enums.UserStatus;
+import com.worksphere.user.mapper.UserMapper;
+import com.worksphere.user.repository.UserRepository;
+import java.time.Instant;
+import java.util.Optional;
+import java.util.UUID;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.security.authentication.AuthenticationManager;
+import org.springframework.security.authentication.BadCredentialsException;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.crypto.password.PasswordEncoder;
+
+@ExtendWith(MockitoExtension.class)
+class AuthServiceTest {
+
+    @Mock
+    private UserRepository userRepository;
+    @Mock
+    private RefreshTokenRepository refreshTokenRepository;
+    @Mock
+    private PasswordEncoder passwordEncoder;
+    @Mock
+    private AuthenticationManager authenticationManager;
+    @Mock
+    private JwtService jwtService;
+    @Mock
+    private TokenHashService tokenHashService;
+
+    private AuthService authService;
+
+    @BeforeEach
+    void setUp() {
+        authService = new AuthService(
+                userRepository,
+                refreshTokenRepository,
+                passwordEncoder,
+                authenticationManager,
+                jwtService,
+                tokenHashService,
+                new UserMapper()
+        );
+    }
+
+    @Test
+    void register_createsUserAndIssuesHashedRefreshToken() {
+        UUID userId = UUID.randomUUID();
+        RegisterRequest request = new RegisterRequest("Alice Dev", "Alice@Example.com", "Password123!");
+
+        when(userRepository.existsByEmailIgnoreCase("alice@example.com")).thenReturn(false);
+        when(passwordEncoder.encode("Password123!")).thenReturn("encoded-pass");
+        when(userRepository.save(any(User.class))).thenAnswer(inv -> {
+            User u = inv.getArgument(0);
+            u.setId(userId);
+            u.setCreatedAt(Instant.now());
+            return u;
+        });
+        when(jwtService.generateAccessToken(any(UserPrincipal.class))).thenReturn("access-jwt");
+        when(jwtService.getAccessTokenExpirationMs()).thenReturn(900_000L);
+        when(jwtService.getRefreshTokenExpirationMs()).thenReturn(604_800_000L);
+        when(tokenHashService.generateOpaqueToken()).thenReturn("raw-refresh-token");
+        when(tokenHashService.sha256("raw-refresh-token")).thenReturn("hashed-refresh-token");
+
+        AuthResult result = authService.register(request);
+
+        assertThat(result.response().accessToken()).isEqualTo("access-jwt");
+        assertThat(result.response().user().email()).isEqualTo("alice@example.com");
+        assertThat(result.response().user().role()).isEqualTo(Role.TEAM_MEMBER);
+        assertThat(result.refreshToken()).isEqualTo("raw-refresh-token");
+
+        ArgumentCaptor<RefreshToken> tokenCaptor = ArgumentCaptor.forClass(RefreshToken.class);
+        verify(refreshTokenRepository).save(tokenCaptor.capture());
+        assertThat(tokenCaptor.getValue().getTokenHash()).isEqualTo("hashed-refresh-token");
+        assertThat(tokenCaptor.getValue().isRevoked()).isFalse();
+    }
+
+    @Test
+    void register_throwsConflictWhenEmailAlreadyExists() {
+        RegisterRequest request = new RegisterRequest("Alice", "alice@example.com", "Password123!");
+        when(userRepository.existsByEmailIgnoreCase("alice@example.com")).thenReturn(true);
+
+        assertThatThrownBy(() -> authService.register(request))
+                .isInstanceOf(ConflictException.class)
+                .hasMessageContaining("already exists");
+    }
+
+    @Test
+    void login_throwsBadCredentialsOnInvalidPassword() {
+        LoginRequest request = new LoginRequest("alice@example.com", "wrong");
+        when(authenticationManager.authenticate(any(Authentication.class)))
+                .thenThrow(new BadCredentialsException("Bad credentials"));
+
+        assertThatThrownBy(() -> authService.login(request))
+                .isInstanceOf(BadCredentialsException.class);
+    }
+
+    @Test
+    void login_returnsTokensForValidCredentials() {
+        UUID userId = UUID.randomUUID();
+        User user = User.builder()
+                .id(userId)
+                .name("Alice")
+                .email("alice@example.com")
+                .password("encoded")
+                .role(Role.TEAM_MEMBER)
+                .status(UserStatus.ACTIVE)
+                .createdAt(Instant.now())
+                .build();
+        UserPrincipal principal = UserPrincipal.from(user);
+        Authentication auth = new UsernamePasswordAuthenticationToken(principal, null, principal.getAuthorities());
+
+        when(authenticationManager.authenticate(any(Authentication.class))).thenReturn(auth);
+        when(userRepository.findById(userId)).thenReturn(Optional.of(user));
+        when(jwtService.generateAccessToken(any(UserPrincipal.class))).thenReturn("access-jwt");
+        when(jwtService.getAccessTokenExpirationMs()).thenReturn(900_000L);
+        when(jwtService.getRefreshTokenExpirationMs()).thenReturn(604_800_000L);
+        when(tokenHashService.generateOpaqueToken()).thenReturn("raw-refresh");
+        when(tokenHashService.sha256("raw-refresh")).thenReturn("hashed-refresh");
+
+        AuthResult result = authService.login(new LoginRequest("Alice@Example.com", "Password123!"));
+
+        assertThat(result.response().accessToken()).isEqualTo("access-jwt");
+        assertThat(result.refreshToken()).isEqualTo("raw-refresh");
+    }
+
+    @Test
+    void refresh_revokesAllUserTokensWhenReusedTokenPresented() {
+        UUID userId = UUID.randomUUID();
+        User user = User.builder().id(userId).email("alice@example.com").status(UserStatus.ACTIVE).build();
+        RefreshToken revokedToken = RefreshToken.builder()
+                .id(UUID.randomUUID())
+                .user(user)
+                .tokenHash("reused-hash")
+                .expiresAt(Instant.now().plusSeconds(3600))
+                .revoked(true)
+                .build();
+
+        when(tokenHashService.sha256("reused-raw")).thenReturn("reused-hash");
+        when(refreshTokenRepository.findByTokenHashWithUser("reused-hash"))
+                .thenReturn(Optional.of(revokedToken));
+
+        assertThatThrownBy(() -> authService.refresh("reused-raw"))
+                .isInstanceOf(UnauthorizedException.class)
+                .hasMessageContaining("revoked");
+
+        verify(refreshTokenRepository).revokeAllByUserId(userId);
+    }
+}

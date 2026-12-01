@@ -1,0 +1,482 @@
+import React, { useState, useRef } from 'react';
+import {
+  Bold,
+  Italic,
+  Code,
+  Quote,
+  List,
+  Image as ImageIcon,
+  AtSign,
+  Eye,
+  Edit3,
+  Loader2,
+  Send,
+  X,
+} from 'lucide-react';
+import type { User, WorkspaceMember } from '../../types';
+import { RichCommentContent } from './RichCommentContent';
+import { getAvatarColor, getInitials } from '../projects/ProjectDetailsPage';
+
+interface RichCommentEditorProps {
+  members: WorkspaceMember[];
+  currentUser: User | null;
+  onSubmit: (content: string) => Promise<void>;
+  placeholder?: string;
+}
+
+// Client-side image compression: keeps images crisp, max 1200px, JPEG 0.85
+const processImageFile = (file: File): Promise<string> => {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = reject;
+    reader.onload = (e) => {
+      const img = new Image();
+      img.onerror = reject;
+      img.onload = () => {
+        const MAX_WIDTH = 1200;
+        const MAX_HEIGHT = 1200;
+        let width = img.width;
+        let height = img.height;
+
+        if (width > MAX_WIDTH || height > MAX_HEIGHT) {
+          if (width > height) {
+            height = Math.round((height * MAX_WIDTH) / width);
+            width = MAX_WIDTH;
+          } else {
+            width = Math.round((width * MAX_HEIGHT) / height);
+            height = MAX_HEIGHT;
+          }
+        }
+
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+          ctx.drawImage(img, 0, 0, width, height);
+          resolve(canvas.toDataURL('image/jpeg', 0.85));
+        } else {
+          resolve(e.target?.result as string);
+        }
+      };
+      img.src = e.target?.result as string;
+    };
+    reader.readAsDataURL(file);
+  });
+};
+
+export const RichCommentEditor: React.FC<RichCommentEditorProps> = ({
+  members,
+  currentUser,
+  onSubmit,
+  placeholder = 'Add a comment... (Type @ to mention, paste images directly)',
+}) => {
+  const [isExpanded, setIsExpanded] = useState(false);
+  const [activeTab, setActiveTab] = useState<'write' | 'preview'>('write');
+  const [content, setContent] = useState('');
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isUploadingImage, setIsUploadingImage] = useState(false);
+
+  // Mention dropdown state
+  const [showMentions, setShowMentions] = useState(false);
+  const [mentionQuery, setMentionQuery] = useState('');
+  const [mentionStartIndex, setMentionStartIndex] = useState<number | null>(null);
+
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  // Filter members by query
+  const matchingMembers = members.filter(
+    (m) =>
+      m.name.toLowerCase().includes(mentionQuery.toLowerCase()) ||
+      m.email.toLowerCase().includes(mentionQuery.toLowerCase())
+  );
+
+  // Insert markdown tag at cursor
+  const insertFormatting = (prefix: string, suffix = '', defaultText = 'text') => {
+    const textarea = textareaRef.current;
+    if (!textarea) return;
+
+    const start = textarea.selectionStart;
+    const end = textarea.selectionEnd;
+    const selected = content.substring(start, end) || defaultText;
+
+    const before = content.substring(0, start);
+    const after = content.substring(end);
+    const newContent = `${before}${prefix}${selected}${suffix}${after}`;
+
+    setContent(newContent);
+
+    setTimeout(() => {
+      textarea.focus();
+      const cursorStart = start + prefix.length;
+      const cursorEnd = cursorStart + selected.length;
+      textarea.setSelectionRange(cursorStart, cursorEnd);
+    }, 0);
+  };
+
+  // Image insertion helper
+  const insertImageMarkdown = (dataUrl: string, filename = 'image') => {
+    const textarea = textareaRef.current;
+    const pos = textarea ? textarea.selectionStart : content.length;
+    const before = content.substring(0, pos);
+    const after = content.substring(pos);
+
+    const imageTag = `\n![${filename}](${dataUrl})\n`;
+    setContent(`${before}${imageTag}${after}`);
+  };
+
+  // Handle image file selection
+  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    if (!file.type.startsWith('image/')) {
+      alert('Please select an image file (PNG, JPG, GIF, WebP).');
+      return;
+    }
+
+    try {
+      setIsUploadingImage(true);
+      const dataUrl = await processImageFile(file);
+      insertImageMarkdown(dataUrl, file.name);
+    } catch {
+      alert('Failed to attach image. Please try again.');
+    } finally {
+      setIsUploadingImage(false);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+    }
+  };
+
+  // Handle clipboard paste (Screenshots & images directly pasted with Ctrl+V)
+  const handlePaste = async (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    const items = e.clipboardData.items;
+    for (let i = 0; i < items.length; i++) {
+      if (items[i].type.indexOf('image') !== -1) {
+        e.preventDefault();
+        const file = items[i].getAsFile();
+        if (file) {
+          try {
+            setIsUploadingImage(true);
+            const dataUrl = await processImageFile(file);
+            insertImageMarkdown(dataUrl, 'screenshot');
+          } catch {
+            alert('Failed to paste screenshot.');
+          } finally {
+            setIsUploadingImage(false);
+          }
+        }
+        return;
+      }
+    }
+  };
+
+  // Handle textarea text changes and detect `@` triggers
+  const handleChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
+    const val = e.target.value;
+    const pos = e.target.selectionStart;
+    setContent(val);
+
+    // Look back from current cursor to find `@`
+    const textBeforeCursor = val.substring(0, pos);
+    const atIndex = textBeforeCursor.lastIndexOf('@');
+
+    if (atIndex !== -1) {
+      const charBeforeAt = atIndex > 0 ? textBeforeCursor[atIndex - 1] : ' ';
+      // Only trigger if preceded by space or start of line
+      if (/\s/.test(charBeforeAt) || atIndex === 0) {
+        const query = textBeforeCursor.substring(atIndex + 1);
+        // Ensure no newline in mention query
+        if (!query.includes('\n')) {
+          setMentionQuery(query);
+          setMentionStartIndex(atIndex);
+          setShowMentions(true);
+          return;
+        }
+      }
+    }
+
+    setShowMentions(false);
+    setMentionStartIndex(null);
+  };
+
+  // Insert selected mention into textarea
+  const selectMention = (member: WorkspaceMember) => {
+    if (mentionStartIndex === null) return;
+
+    const before = content.substring(0, mentionStartIndex);
+    const textarea = textareaRef.current;
+    const currentPos = textarea ? textarea.selectionStart : content.length;
+    const after = content.substring(currentPos);
+
+    const newContent = `${before}@${member.name} ${after}`;
+    setContent(newContent);
+    setShowMentions(false);
+    setMentionStartIndex(null);
+
+    setTimeout(() => {
+      if (textarea) {
+        textarea.focus();
+        const nextPos = before.length + member.name.length + 2;
+        textarea.setSelectionRange(nextPos, nextPos);
+      }
+    }, 0);
+  };
+
+  // Submit comment
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!content.trim() || isSubmitting) return;
+
+    try {
+      setIsSubmitting(true);
+      await onSubmit(content.trim());
+      setContent('');
+      setIsExpanded(false);
+      setActiveTab('write');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  // If collapsed, render Jira-style "Add a comment..." pill
+  if (!isExpanded) {
+    return (
+      <div
+        onClick={() => setIsExpanded(true)}
+        className="flex items-center gap-3 rounded-xl border border-slate-200 bg-white p-3 shadow-2xs hover:border-indigo-400 hover:shadow-xs transition-all cursor-pointer group"
+      >
+        <div
+          className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-bold ${getAvatarColor(
+            currentUser?.name
+          )}`}
+        >
+          {getInitials(currentUser?.name)}
+        </div>
+        <span className="text-xs text-slate-400 group-hover:text-slate-600 transition-colors">
+          {placeholder}
+        </span>
+      </div>
+    );
+  }
+
+  return (
+    <div className="relative rounded-2xl border-2 border-indigo-400/80 bg-white shadow-sm overflow-hidden transition-all">
+      {/* Top Header & Tabs */}
+      <div className="flex items-center justify-between border-b border-slate-200 bg-slate-50/70 px-3 py-1.5 text-xs">
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={() => setActiveTab('write')}
+            className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1 font-semibold transition-colors cursor-pointer ${
+              activeTab === 'write' ? 'bg-white text-indigo-700 shadow-2xs' : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <Edit3 className="h-3.5 w-3.5" />
+            <span>Write</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('preview')}
+            className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1 font-semibold transition-colors cursor-pointer ${
+              activeTab === 'preview' ? 'bg-white text-indigo-700 shadow-2xs' : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <Eye className="h-3.5 w-3.5" />
+            <span>Preview</span>
+          </button>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => {
+            setIsExpanded(false);
+            setShowMentions(false);
+          }}
+          className="rounded-lg p-1 text-slate-400 hover:bg-slate-200 hover:text-slate-600 cursor-pointer"
+          title="Collapse editor"
+        >
+          <X className="h-4 w-4" />
+        </button>
+      </div>
+
+      {/* Editor Body */}
+      {activeTab === 'write' ? (
+        <div className="p-3 space-y-2 relative">
+          {/* Markdown & Jira Formatting Toolbar */}
+          <div className="flex flex-wrap items-center gap-1 pb-1 text-slate-600 border-b border-slate-100">
+            <button
+              type="button"
+              onClick={() => insertFormatting('**', '**', 'bold text')}
+              className="rounded-md p-1.5 hover:bg-slate-100 hover:text-indigo-600 transition-colors cursor-pointer"
+              title="Bold (**text**)"
+            >
+              <Bold className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => insertFormatting('*', '*', 'italic text')}
+              className="rounded-md p-1.5 hover:bg-slate-100 hover:text-indigo-600 transition-colors cursor-pointer"
+              title="Italic (*text*)"
+            >
+              <Italic className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => insertFormatting('`', '`', 'code')}
+              className="rounded-md p-1.5 hover:bg-slate-100 hover:text-indigo-600 transition-colors cursor-pointer"
+              title="Inline Code (`code`)"
+            >
+              <Code className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => insertFormatting('> ', '', 'quote')}
+              className="rounded-md p-1.5 hover:bg-slate-100 hover:text-indigo-600 transition-colors cursor-pointer"
+              title="Quote (> quote)"
+            >
+              <Quote className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => insertFormatting('- ', '', 'list item')}
+              className="rounded-md p-1.5 hover:bg-slate-100 hover:text-indigo-600 transition-colors cursor-pointer"
+              title="Bullet List (- item)"
+            >
+              <List className="h-3.5 w-3.5" />
+            </button>
+
+            <span className="h-3.5 w-px bg-slate-200 mx-1" />
+
+            {/* Attach Image Button */}
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              disabled={isUploadingImage}
+              className="flex items-center gap-1 rounded-md px-2 py-1 text-xs font-semibold text-slate-700 hover:bg-indigo-50 hover:text-indigo-600 transition-colors cursor-pointer"
+              title="Attach or upload image"
+            >
+              <ImageIcon className="h-3.5 w-3.5 text-indigo-500" />
+              <span>Image</span>
+            </button>
+            <input
+              type="file"
+              ref={fileInputRef}
+              accept="image/*"
+              className="hidden"
+              onChange={handleFileChange}
+            />
+
+            {/* Mention Button */}
+            <button
+              type="button"
+              onClick={() => {
+                insertFormatting('@', '', '');
+                setMentionQuery('');
+                setMentionStartIndex(content.length);
+                setShowMentions(true);
+              }}
+              className="flex items-center gap-1 rounded-md px-2 py-1 text-xs font-semibold text-slate-700 hover:bg-indigo-50 hover:text-indigo-600 transition-colors cursor-pointer"
+              title="Mention a team member (@name)"
+            >
+              <AtSign className="h-3.5 w-3.5 text-indigo-500" />
+              <span>Mention</span>
+            </button>
+
+            {isUploadingImage && (
+              <span className="flex items-center gap-1 text-[11px] text-indigo-600 font-medium ml-auto">
+                <Loader2 className="h-3 w-3 animate-spin" />
+                <span>Attaching image...</span>
+              </span>
+            )}
+          </div>
+
+          {/* Textarea */}
+          <textarea
+            ref={textareaRef}
+            rows={4}
+            value={content}
+            onChange={handleChange}
+            onPaste={handlePaste}
+            placeholder="Write your comment... Type @ to mention someone, or press Ctrl+V to paste an image screenshot directly."
+            className="w-full resize-y rounded-lg border-0 bg-transparent p-1 text-xs text-slate-900 focus:outline-hidden leading-relaxed min-h-[90px]"
+          />
+
+          {/* Jira-style Floating Mention Autocomplete Popup */}
+          {showMentions && matchingMembers.length > 0 && (
+            <div className="absolute left-4 bottom-14 z-20 w-64 max-h-48 overflow-y-auto rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl">
+              <p className="px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                Mention member
+              </p>
+              <div className="space-y-0.5">
+                {matchingMembers.map((member) => (
+                  <button
+                    key={member.userId}
+                    type="button"
+                    onClick={() => selectMention(member)}
+                    className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs hover:bg-indigo-50 transition-colors cursor-pointer"
+                  >
+                    <div
+                      className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[9px] font-bold ${getAvatarColor(
+                        member.name
+                      )}`}
+                    >
+                      {getInitials(member.name)}
+                    </div>
+                    <div className="min-w-0 flex-1 truncate">
+                      <p className="font-semibold text-slate-800 truncate">{member.name}</p>
+                      <p className="text-[10px] text-slate-400 truncate">{member.email}</p>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      ) : (
+        /* Preview Tab */
+        <div className="p-4 bg-slate-50/50 min-h-[120px]">
+          {content.trim() ? (
+            <RichCommentContent content={content} members={members} />
+          ) : (
+            <p className="text-xs text-slate-400 italic">Nothing to preview yet. Write some markdown or paste an image!</p>
+          )}
+        </div>
+      )}
+
+      {/* Footer Controls */}
+      <div className="flex items-center justify-between border-t border-slate-100 bg-slate-50/50 px-3 py-2 text-xs">
+        <span className="text-[11px] text-slate-400">
+          Pro-tip: Paste screenshots directly with <kbd className="font-mono bg-white border border-slate-200 px-1 py-0.5 rounded shadow-2xs">Ctrl+V</kbd>
+        </span>
+
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              setIsExpanded(false);
+              setShowMentions(false);
+            }}
+            className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            onClick={handleSubmit}
+            disabled={!content.trim() || isSubmitting}
+            title="Send comment"
+            aria-label="Send comment"
+            className="flex items-center justify-center rounded-lg bg-indigo-600 px-3 py-1.5 text-white hover:bg-indigo-700 disabled:opacity-50 transition-colors shadow-2xs cursor-pointer"
+          >
+            {isSubmitting ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : (
+              <Send className="h-4 w-4" />
+            )}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
