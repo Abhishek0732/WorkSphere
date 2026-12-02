@@ -30,6 +30,12 @@ export const authApi = {
 
   me: () => apiFetch<User>('/auth/me'),
 
+  updateProfile: (body: { name: string }) =>
+    apiFetch<User>('/auth/me', { method: 'PUT', body: JSON.stringify(body) }),
+
+  changePassword: (body: { currentPassword: string; newPassword: string }) =>
+    apiFetch<void>('/auth/password', { method: 'PUT', body: JSON.stringify(body) }),
+
   logout: () => apiFetch<void>('/auth/logout', { method: 'POST' }),
 };
 

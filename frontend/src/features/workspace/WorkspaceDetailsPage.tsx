@@ -5,6 +5,7 @@ import { useAuth } from '../../context/AuthContext';
 import { PaginationControls } from '../../components/PaginationControls';
 import { EditProjectModal } from '../projects/EditProjectModal';
 import { EditWorkspaceModal } from './EditWorkspaceModal';
+import { useDocumentTitle } from '../../hooks/useDocumentTitle';
 import type {
   Invitation,
   Project,
@@ -34,6 +35,7 @@ export const WorkspaceDetailsPage: React.FC = () => {
   const { user: currentUser } = useAuth();
 
   const [workspace, setWorkspace] = useState<Workspace | null>(null);
+  useDocumentTitle(workspace && workspace.id === id ? workspace.name : 'Workspace');
   const [projects, setProjects] = useState<Project[]>([]);
   const [projectPage, setProjectPage] = useState(0);
   const [projectTotalPages, setProjectTotalPages] = useState(0);

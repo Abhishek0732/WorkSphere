@@ -3,6 +3,7 @@ import { useParams, Link, useNavigate } from 'react-router-dom';
 import { projectApi, stageApi, taskApi, workspaceApi } from '../../api/endpoints';
 import { useAuth } from '../../context/AuthContext';
 import { EditProjectModal } from './EditProjectModal';
+import { useDocumentTitle } from '../../hooks/useDocumentTitle';
 import type {
   Comment,
   Project,
@@ -108,6 +109,13 @@ export const ProjectDetailsPage: React.FC = () => {
 
   // Selected task detail modal
   const [selectedTask, setSelectedTask] = useState<Task | null>(null);
+  useDocumentTitle(
+    selectedTask && project && project.id === id
+      ? `${selectedTask.title} - ${project.name}`
+      : project && project.id === id
+        ? project.name
+        : 'Project Board'
+  );
   const [comments, setComments] = useState<Comment[]>([]);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [copiedLink, setCopiedLink] = useState(false);
@@ -614,7 +622,7 @@ export const ProjectDetailsPage: React.FC = () => {
         onDragStart={(e) => handleTaskDragStart(e, task)}
         onDragEnd={handleTaskDragEnd}
         onClick={() => openTaskDetails(task)}
-        className={`rounded-xl bg-white p-4 shadow-xs border transition-all select-none ${
+        className={`rounded-xl bg-white p-3 shadow-xs border transition-all select-none ${
           isDragging
             ? 'opacity-50 scale-[0.98] border-indigo-400 shadow-md cursor-grabbing'
             : 'cursor-grab border-slate-200/80 hover:border-indigo-400 hover:shadow-sm'
@@ -622,7 +630,7 @@ export const ProjectDetailsPage: React.FC = () => {
       >
         <div className="flex items-center justify-between gap-2">
           <span
-            className={`rounded-md px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider shrink-0 ${getPriorityBadge(
+            className={`rounded-md px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider shrink-0 ${getPriorityBadge(
               task.priority
             )}`}
           >
@@ -634,7 +642,7 @@ export const ProjectDetailsPage: React.FC = () => {
               value={task.stageId || ''}
               onClick={(e) => e.stopPropagation()}
               onChange={(e) => handleStageChange(task.id, e.target.value, task.version)}
-              className="rounded border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-700 shadow-2xs focus:outline-hidden cursor-pointer max-w-[130px] truncate"
+              className="rounded border border-slate-200 bg-white px-1.5 py-0.5 text-[11px] font-medium text-slate-700 shadow-2xs focus:outline-hidden cursor-pointer max-w-[125px] truncate"
             >
               {!task.stageId && <option value="" disabled>Select stage</option>}
               {stages.map((s) => (
@@ -646,9 +654,9 @@ export const ProjectDetailsPage: React.FC = () => {
           )}
         </div>
 
-        <h4 className="mt-2 text-sm font-semibold text-slate-900 line-clamp-2">{task.title}</h4>
+        <h4 className="mt-1.5 text-[13px] font-semibold leading-snug text-slate-900 line-clamp-2">{task.title}</h4>
 
-        <div className="mt-4 flex items-center justify-between border-t border-slate-100 pt-3 text-xs text-slate-400">
+        <div className="mt-2.5 flex items-center justify-between border-t border-slate-100 pt-2 text-xs text-slate-400">
           {task.dueDate ? (
             <div className="flex items-center gap-1 text-[11px] text-slate-500 font-medium">
               <Clock className="h-3 w-3 text-slate-400" />
@@ -658,109 +666,171 @@ export const ProjectDetailsPage: React.FC = () => {
             <span className="text-[11px] text-slate-400">No due date</span>
           )}
 
-          <div className="flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
-            {task.assigneeId ? (
-              <div
-                title={`Assigned to ${task.assigneeName}`}
-                className={`flex h-6 w-6 items-center justify-center rounded-full text-[10px] font-bold shadow-2xs shrink-0 ${getAvatarColor(
-                  task.assigneeName
-                )}`}
-              >
-                {getInitials(task.assigneeName)}
-              </div>
-            ) : (
-              <div
-                title="Unassigned - select to assign"
-                className="flex h-6 w-6 items-center justify-center rounded-full border border-dashed border-slate-300 bg-slate-50 text-slate-400 shrink-0"
-              >
-                <UserPlus className="h-3 w-3" />
-              </div>
-            )}
-
-            <select
-              value={task.assigneeId || ''}
-              onChange={(e) => handleAssigneeChange(task.id, e.target.value || null, task.version)}
-              className="rounded border border-slate-200 bg-white px-1.5 py-0.5 text-[11px] font-medium text-slate-700 shadow-2xs focus:outline-hidden cursor-pointer max-w-[115px] truncate"
-              title="Assign or change assignee"
+          {task.assigneeId ? (
+            <div
+              title={`Assigned to ${task.assigneeName}`}
+              aria-label={`Assigned to ${task.assigneeName}`}
+              className={`flex h-6 w-6 items-center justify-center rounded-full text-[10px] font-bold shadow-2xs shrink-0 ${getAvatarColor(
+                task.assigneeName
+              )}`}
             >
-              <option value="">Unassigned</option>
-              {currentUser && (
-                <option value={currentUser.id}>
-                  Assign to me ({currentUser.name})
-                </option>
-              )}
-              {members
-                .filter((m) => !currentUser || m.userId !== currentUser.id)
-                .map((m) => (
-                  <option key={m.userId} value={m.userId}>
-                    {m.name}
-                  </option>
-                ))}
-            </select>
-          </div>
+              {getInitials(task.assigneeName)}
+            </div>
+          ) : (
+            <div
+              title="Unassigned"
+              aria-label="Unassigned"
+              className="flex h-6 w-6 items-center justify-center rounded-full border border-dashed border-slate-300 bg-slate-50 text-slate-400 shrink-0"
+            >
+              <UserPlus className="h-3 w-3" />
+            </div>
+          )}
         </div>
       </div>
     );
   };
 
   return (
-    <div className="flex flex-col gap-6 lg:h-[calc(100vh-8rem)]">
-      {/* Project Header */}
-      <div className="shrink-0 flex flex-col md:flex-row md:items-center md:justify-between gap-4 rounded-2xl bg-white p-6 shadow-xs border border-slate-200">
-        <div>
-          <div className="flex items-center gap-2 text-xs font-semibold text-indigo-600">
-            <Building2 className="h-4 w-4" />
-            <Link to={`/workspaces/${project.workspaceId}`} className="hover:underline">
-              Back to Workspace
-            </Link>
+    <div className="flex flex-col gap-3 lg:-my-4 lg:h-[calc(100vh-6rem)]">
+      {/* Compact Unified Project Toolbar */}
+      <div className="shrink-0 rounded-xl bg-white px-4 py-3 shadow-xs border border-slate-200 space-y-2.5">
+        <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2.5">
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-2 flex-wrap">
+              <Link
+                to={`/workspaces/${project.workspaceId}`}
+                className="inline-flex items-center gap-1 rounded-md bg-indigo-50 px-2 py-0.5 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-100 transition-colors shrink-0"
+                title="Back to Workspace"
+              >
+                <Building2 className="h-3 w-3" />
+                <span>Workspace</span>
+              </Link>
+              <span className="text-slate-300 text-xs">/</span>
+              <h1 className="text-lg font-bold tracking-tight text-slate-900 truncate">
+                {project.name}
+              </h1>
+              <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-slate-600 shrink-0">
+                {project.status}
+              </span>
+              {project.managerName && (
+                <span className="inline-flex items-center rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600 shrink-0">
+                  Lead: {project.managerName}
+                </span>
+              )}
+              <button
+                type="button"
+                onClick={() => setIsEditProjectModalOpen(true)}
+                className="rounded-md p-1 text-slate-400 hover:bg-slate-100 hover:text-indigo-600 transition-colors cursor-pointer shrink-0"
+                title="Edit project details"
+              >
+                <Pencil className="h-3.5 w-3.5" />
+              </button>
+            </div>
+            {project.description && (
+              <p className="mt-1 text-xs text-slate-500 truncate max-w-3xl" title={project.description}>
+                {project.description}
+              </p>
+            )}
           </div>
-          <div className="flex items-center gap-2.5 mt-1">
-            <h1 className="text-2xl font-bold tracking-tight text-slate-900">{project.name}</h1>
-            <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-slate-600">
-              {project.status}
-            </span>
+
+          <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
-              onClick={() => setIsEditProjectModalOpen(true)}
-              className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-indigo-600 transition-colors cursor-pointer"
-              title="Edit project details"
+              onClick={() => setIsAddingStage(true)}
+              className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors shadow-2xs cursor-pointer"
             >
-              <Pencil className="h-4 w-4" />
+              <Columns3 className="h-3.5 w-3.5 text-indigo-600" />
+              <span>Add Stage</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => openCreateTaskModal()}
+              className="flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700 transition-colors shadow-xs cursor-pointer"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              <span>New Task</span>
             </button>
           </div>
-          <p className="mt-1 text-xs text-slate-500">
-            {project.description || 'No description provided.'}
-            {project.managerName && (
-              <span className="ml-2 inline-flex items-center rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600">
-                Lead: {project.managerName}
+        </div>
+
+        {(stages.length > 0 || tasks.length > 0) && (
+          <div className="flex flex-col sm:flex-row sm:items-center gap-2 border-t border-slate-100 pt-2">
+            <div className="relative flex-1">
+              <Search className="absolute left-2.5 top-2 h-3.5 w-3.5 text-slate-400" />
+              <input
+                type="text"
+                value={boardSearch}
+                onChange={(e) => setBoardSearch(e.target.value)}
+                placeholder="Search tasks on this board..."
+                className="w-full rounded-lg border border-slate-200 bg-slate-50/60 pl-8 pr-7 py-1.5 text-xs text-slate-900 focus:border-indigo-500 focus:bg-white focus:outline-hidden"
+              />
+              {boardSearch && (
+                <button
+                  type="button"
+                  onClick={() => setBoardSearch('')}
+                  className="absolute right-2 top-2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                value={boardPriority}
+                onChange={(e) => setBoardPriority(e.target.value as TaskPriority | '')}
+                className="rounded-lg border border-slate-200 bg-slate-50/60 px-2.5 py-1.5 text-xs font-medium text-slate-700 focus:border-indigo-500 focus:bg-white focus:outline-hidden cursor-pointer"
+              >
+                <option value="">All Priorities</option>
+                <option value="URGENT">Urgent</option>
+                <option value="HIGH">High</option>
+                <option value="MEDIUM">Medium</option>
+                <option value="LOW">Low</option>
+              </select>
+
+              <select
+                value={boardAssignee}
+                onChange={(e) => setBoardAssignee(e.target.value)}
+                className="rounded-lg border border-slate-200 bg-slate-50/60 px-2.5 py-1.5 text-xs font-medium text-slate-700 focus:border-indigo-500 focus:bg-white focus:outline-hidden cursor-pointer"
+              >
+                <option value="">All Assignees</option>
+                {currentUser && <option value={currentUser.id}>Assigned to me ({currentUser.name})</option>}
+                <option value="UNASSIGNED">Unassigned</option>
+                {members
+                  .filter((m) => !currentUser || m.userId !== currentUser.id)
+                  .map((m) => (
+                    <option key={m.userId} value={m.userId}>
+                      {m.name}
+                    </option>
+                  ))}
+              </select>
+
+              {hasBoardFilters && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setBoardSearch('');
+                    setBoardPriority('');
+                    setBoardAssignee('');
+                  }}
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer"
+                >
+                  <X className="h-3.5 w-3.5" />
+                  <span>Clear</span>
+                </button>
+              )}
+
+              <span className="hidden md:inline-flex items-center rounded-md bg-slate-100 px-2 py-1 text-[11px] font-semibold text-slate-600">
+                {visibleTasks.length}{hasBoardFilters ? ` / ${tasks.length}` : ''} tasks
               </span>
-            )}
-          </p>
-        </div>
-
-        <div className="flex items-center gap-2.5">
-          <button
-            type="button"
-            onClick={() => setIsAddingStage(true)}
-            className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-4 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors shadow-2xs cursor-pointer"
-          >
-            <Columns3 className="h-4 w-4 text-indigo-600" />
-            <span>Add Stage</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => openCreateTaskModal()}
-            className="flex items-center gap-2 rounded-lg bg-indigo-600 px-4 py-2.5 text-xs font-semibold text-white hover:bg-indigo-700 transition-colors shadow-xs cursor-pointer"
-          >
-            <Plus className="h-4 w-4" />
-            <span>New Task</span>
-          </button>
-        </div>
+            </div>
+          </div>
+        )}
       </div>
 
       {errorBanner && (
-        <div className="shrink-0 flex items-center justify-between gap-2 rounded-lg bg-amber-50 p-3.5 text-xs font-medium text-amber-800 border border-amber-200">
+        <div className="shrink-0 flex items-center justify-between gap-2 rounded-lg bg-amber-50 px-3.5 py-2 text-xs font-medium text-amber-800 border border-amber-200">
           <div className="flex items-center gap-2">
             <AlertCircle className="h-4 w-4 text-amber-600 shrink-0" />
             <span>{errorBanner}</span>
@@ -772,77 +842,6 @@ export const ProjectDetailsPage: React.FC = () => {
           >
             <X className="h-4 w-4" />
           </button>
-        </div>
-      )}
-
-      {/* Compact Board Search & Filter Bar */}
-      {(stages.length > 0 || tasks.length > 0) && (
-        <div className="shrink-0 flex flex-col sm:flex-row sm:items-center gap-2.5 rounded-xl bg-white px-4 py-2.5 shadow-2xs border border-slate-200">
-          <div className="relative flex-1">
-            <Search className="absolute left-3 top-2 h-3.5 w-3.5 text-slate-400" />
-            <input
-              type="text"
-              value={boardSearch}
-              onChange={(e) => setBoardSearch(e.target.value)}
-              placeholder="Search tasks on this board..."
-              className="w-full rounded-lg border border-slate-300 bg-white pl-8 pr-7 py-1.5 text-xs text-slate-900 focus:border-indigo-500 focus:outline-hidden"
-            />
-            {boardSearch && (
-              <button
-                type="button"
-                onClick={() => setBoardSearch('')}
-                className="absolute right-2 top-2 text-slate-400 hover:text-slate-600 cursor-pointer"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            )}
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <select
-              value={boardPriority}
-              onChange={(e) => setBoardPriority(e.target.value as TaskPriority | '')}
-              className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 shadow-2xs focus:border-indigo-500 focus:outline-hidden cursor-pointer"
-            >
-              <option value="">All Priorities</option>
-              <option value="URGENT">Urgent</option>
-              <option value="HIGH">High</option>
-              <option value="MEDIUM">Medium</option>
-              <option value="LOW">Low</option>
-            </select>
-
-            <select
-              value={boardAssignee}
-              onChange={(e) => setBoardAssignee(e.target.value)}
-              className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 shadow-2xs focus:border-indigo-500 focus:outline-hidden cursor-pointer"
-            >
-              <option value="">All Assignees</option>
-              {currentUser && <option value={currentUser.id}>Assigned to me ({currentUser.name})</option>}
-              <option value="UNASSIGNED">Unassigned</option>
-              {members
-                .filter((m) => !currentUser || m.userId !== currentUser.id)
-                .map((m) => (
-                  <option key={m.userId} value={m.userId}>
-                    {m.name}
-                  </option>
-                ))}
-            </select>
-
-            {hasBoardFilters && (
-              <button
-                type="button"
-                onClick={() => {
-                  setBoardSearch('');
-                  setBoardPriority('');
-                  setBoardAssignee('');
-                }}
-                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer"
-              >
-                <X className="h-3.5 w-3.5" />
-                <span>Clear</span>
-              </button>
-            )}
-          </div>
         </div>
       )}
 
@@ -921,11 +920,11 @@ export const ProjectDetailsPage: React.FC = () => {
           </div>
         </div>
       ) : (
-        <div className="flex gap-5 overflow-x-auto pb-2 lg:flex-1 lg:min-h-0 items-stretch">
+        <div className="flex gap-4 overflow-x-auto pb-2 lg:flex-1 lg:min-h-0 items-stretch">
           {/* Conditional tray ONLY when pre-existing tasks have no stage */}
           {unassignedStageTasks.length > 0 && (
-            <div className="w-80 shrink-0 flex flex-col rounded-2xl bg-amber-50/80 border border-amber-200/80 p-4 min-h-[300px] max-h-[560px] lg:min-h-0 lg:max-h-none lg:h-full">
-              <div className="flex items-center justify-between pb-3 shrink-0">
+            <div className="w-76 shrink-0 flex flex-col rounded-xl bg-amber-50/80 border border-amber-200/80 p-3 min-h-[320px] max-h-[640px] lg:min-h-0 lg:max-h-none lg:h-full">
+              <div className="flex items-center justify-between pb-2 shrink-0">
                 <span className="text-xs font-bold uppercase tracking-wider text-amber-800">
                   Unstaged Tasks
                 </span>
@@ -936,7 +935,7 @@ export const ProjectDetailsPage: React.FC = () => {
               <p className="text-[11px] text-amber-700 pb-2 shrink-0">
                 Drag these tasks into any stage you create.
               </p>
-              <div className="kanban-column-scroll space-y-3 flex-1 min-h-0 overflow-y-auto pr-1">
+              <div className="kanban-column-scroll space-y-2 flex-1 min-h-0 overflow-y-auto pr-1">
                 {unassignedStageTasks.map(renderTaskCard)}
               </div>
             </div>
@@ -957,14 +956,14 @@ export const ProjectDetailsPage: React.FC = () => {
                 onDragOver={(e) => handleColumnDragOver(e, stage.id)}
                 onDragLeave={(e) => handleColumnDragLeave(e, stage.id)}
                 onDrop={(e) => handleColumnDrop(e, stage)}
-                className={`w-80 shrink-0 flex flex-col rounded-2xl p-4 min-h-[300px] max-h-[560px] lg:min-h-0 lg:max-h-none lg:h-full transition-all ${
+                className={`w-76 shrink-0 flex flex-col rounded-xl p-3 min-h-[320px] max-h-[640px] lg:min-h-0 lg:max-h-none lg:h-full transition-all ${
                   isDropTarget
                     ? 'bg-indigo-50/80 ring-2 ring-indigo-400 ring-inset'
-                    : 'bg-slate-100/70'
+                    : 'bg-slate-100/80'
                 }`}
               >
                 {/* Stage Column Header */}
-                <div className="pb-3 shrink-0">
+                <div className="pb-2 shrink-0">
                   {isEditingThisStage ? (
                     <div className="space-y-2 rounded-xl bg-white p-2.5 border border-indigo-300 shadow-xs">
                       <input
@@ -1063,10 +1062,10 @@ export const ProjectDetailsPage: React.FC = () => {
                 </div>
 
                 {/* Independently Scrollable Tasks List */}
-                <div className="kanban-column-scroll space-y-3 flex-1 min-h-0 overflow-y-auto pr-1">
+                <div className="kanban-column-scroll space-y-2 flex-1 min-h-0 overflow-y-auto pr-1">
                   {columnTasks.length === 0 ? (
                     <div
-                      className={`flex h-28 items-center justify-center rounded-xl border-2 border-dashed text-xs font-medium transition-colors ${
+                      className={`flex h-24 items-center justify-center rounded-xl border-2 border-dashed text-xs font-medium transition-colors ${
                         isDropTarget
                           ? 'border-indigo-400 bg-indigo-50/50 text-indigo-600'
                           : 'border-slate-200 text-slate-400'
@@ -1083,7 +1082,7 @@ export const ProjectDetailsPage: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => openCreateTaskModal(stage.id)}
-                  className="mt-3 shrink-0 flex items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-semibold text-slate-500 hover:bg-slate-200/70 hover:text-slate-800 transition-colors cursor-pointer"
+                  className="mt-2 shrink-0 flex items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-semibold text-slate-500 hover:bg-slate-200/70 hover:text-slate-800 transition-colors cursor-pointer"
                 >
                   <Plus className="h-3.5 w-3.5" />
                   <span>Add task</span>

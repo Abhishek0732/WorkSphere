@@ -7,14 +7,18 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.worksphere.auth.dto.AuthResult;
+import com.worksphere.auth.dto.ChangePasswordRequest;
 import com.worksphere.auth.dto.LoginRequest;
 import com.worksphere.auth.dto.RegisterRequest;
+import com.worksphere.auth.dto.UpdateProfileRequest;
 import com.worksphere.auth.entity.RefreshToken;
 import com.worksphere.auth.repository.RefreshTokenRepository;
+import com.worksphere.common.exception.BadRequestException;
 import com.worksphere.common.exception.ConflictException;
 import com.worksphere.common.exception.UnauthorizedException;
 import com.worksphere.security.JwtService;
 import com.worksphere.security.UserPrincipal;
+import com.worksphere.user.dto.UserResponse;
 import com.worksphere.user.entity.User;
 import com.worksphere.user.enums.Role;
 import com.worksphere.user.enums.UserStatus;
@@ -168,5 +172,55 @@ class AuthServiceTest {
                 .hasMessageContaining("revoked");
 
         verify(refreshTokenRepository).revokeAllByUserId(userId);
+    }
+
+    @Test
+    void updateProfile_trimsAndPersistsDisplayName() {
+        UUID userId = UUID.randomUUID();
+        User user = User.builder()
+                .id(userId)
+                .name("Old Name")
+                .email("alice@example.com")
+                .role(Role.TEAM_MEMBER)
+                .status(UserStatus.ACTIVE)
+                .createdAt(Instant.now())
+                .build();
+
+        when(userRepository.findById(userId)).thenReturn(Optional.of(user));
+        when(userRepository.save(any(User.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        UserResponse updated = authService.updateProfile(userId, new UpdateProfileRequest("  Abhishek Verma  "));
+
+        assertThat(updated.name()).isEqualTo("Abhishek Verma");
+        verify(userRepository).save(user);
+    }
+
+    @Test
+    void changePassword_validatesCurrentPasswordAndEncodesNewPassword() {
+        UUID userId = UUID.randomUUID();
+        User user = User.builder()
+                .id(userId)
+                .name("Alice")
+                .email("alice@example.com")
+                .password("encoded-old")
+                .role(Role.TEAM_MEMBER)
+                .status(UserStatus.ACTIVE)
+                .build();
+
+        when(userRepository.findById(userId)).thenReturn(Optional.of(user));
+        when(passwordEncoder.matches("wrong-pass", "encoded-old")).thenReturn(false);
+
+        assertThatThrownBy(() -> authService.changePassword(userId, new ChangePasswordRequest("wrong-pass", "NewPassword123!")))
+                .isInstanceOf(BadRequestException.class)
+                .hasMessageContaining("Current password is incorrect");
+
+        when(passwordEncoder.matches("OldPassword123!", "encoded-old")).thenReturn(true);
+        when(passwordEncoder.matches("NewPassword123!", "encoded-old")).thenReturn(false);
+        when(passwordEncoder.encode("NewPassword123!")).thenReturn("encoded-new");
+
+        authService.changePassword(userId, new ChangePasswordRequest("OldPassword123!", "NewPassword123!"));
+
+        assertThat(user.getPassword()).isEqualTo("encoded-new");
+        verify(userRepository).save(user);
     }
 }

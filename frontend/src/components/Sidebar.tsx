@@ -8,6 +8,7 @@ import {
   Mail,
   BarChart3,
   Bell,
+  User as UserIcon,
   ChevronLeft,
   ChevronRight,
   Layers,
@@ -23,6 +24,7 @@ const navItems = [
   { name: 'Invitations', to: '/invitations', icon: Mail },
   { name: 'Analytics', to: '/analytics', icon: BarChart3 },
   { name: 'Notifications', to: '/notifications', icon: Bell },
+  { name: 'Profile', to: '/profile', icon: UserIcon },
 ];
 
 export const Sidebar: React.FC = () => {

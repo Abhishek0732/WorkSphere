@@ -2,10 +2,13 @@ package com.worksphere.auth.service;
 
 import com.worksphere.auth.dto.AuthResponse;
 import com.worksphere.auth.dto.AuthResult;
+import com.worksphere.auth.dto.ChangePasswordRequest;
 import com.worksphere.auth.dto.LoginRequest;
 import com.worksphere.auth.dto.RegisterRequest;
+import com.worksphere.auth.dto.UpdateProfileRequest;
 import com.worksphere.auth.entity.RefreshToken;
 import com.worksphere.auth.repository.RefreshTokenRepository;
+import com.worksphere.common.exception.BadRequestException;
 import com.worksphere.common.exception.ConflictException;
 import com.worksphere.common.exception.ResourceNotFoundException;
 import com.worksphere.common.exception.UnauthorizedException;
@@ -126,6 +129,28 @@ public class AuthService {
         User user = userRepository.findById(userId)
                 .orElseThrow(() -> new ResourceNotFoundException("User not found"));
         return userMapper.toResponse(user);
+    }
+
+    @Transactional
+    public UserResponse updateProfile(UUID userId, UpdateProfileRequest request) {
+        User user = userRepository.findById(userId)
+                .orElseThrow(() -> new ResourceNotFoundException("User not found"));
+        user.setName(request.name().trim());
+        return userMapper.toResponse(userRepository.save(user));
+    }
+
+    @Transactional
+    public void changePassword(UUID userId, ChangePasswordRequest request) {
+        User user = userRepository.findById(userId)
+                .orElseThrow(() -> new ResourceNotFoundException("User not found"));
+        if (!passwordEncoder.matches(request.currentPassword(), user.getPassword())) {
+            throw new BadRequestException("Current password is incorrect");
+        }
+        if (passwordEncoder.matches(request.newPassword(), user.getPassword())) {
+            throw new BadRequestException("New password must be different from your current password");
+        }
+        user.setPassword(passwordEncoder.encode(request.newPassword()));
+        userRepository.save(user);
     }
 
     private AuthResult issueTokensForUser(User user) {

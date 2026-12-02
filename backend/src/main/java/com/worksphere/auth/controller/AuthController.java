@@ -2,9 +2,11 @@ package com.worksphere.auth.controller;
 
 import com.worksphere.auth.dto.AuthResponse;
 import com.worksphere.auth.dto.AuthResult;
+import com.worksphere.auth.dto.ChangePasswordRequest;
 import com.worksphere.auth.dto.LoginRequest;
 import com.worksphere.auth.dto.RefreshTokenRequest;
 import com.worksphere.auth.dto.RegisterRequest;
+import com.worksphere.auth.dto.UpdateProfileRequest;
 import com.worksphere.auth.service.AuthService;
 import com.worksphere.common.dto.ApiResponse;
 import com.worksphere.security.JwtService;
@@ -22,6 +24,7 @@ import org.springframework.util.StringUtils;
 import org.springframework.web.bind.annotation.CookieValue;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -93,6 +96,18 @@ public class AuthController {
     public ResponseEntity<ApiResponse<UserResponse>> me() {
         UserResponse currentUser = authService.getCurrentUser(SecurityUtils.getCurrentUserId());
         return ResponseEntity.ok(ApiResponse.ok(currentUser));
+    }
+
+    @PutMapping("/me")
+    public ResponseEntity<ApiResponse<UserResponse>> updateProfile(@Valid @RequestBody UpdateProfileRequest request) {
+        UserResponse updated = authService.updateProfile(SecurityUtils.getCurrentUserId(), request);
+        return ResponseEntity.ok(ApiResponse.ok("Profile updated successfully", updated));
+    }
+
+    @PutMapping("/password")
+    public ResponseEntity<ApiResponse<Void>> changePassword(@Valid @RequestBody ChangePasswordRequest request) {
+        authService.changePassword(SecurityUtils.getCurrentUserId(), request);
+        return ResponseEntity.ok(ApiResponse.ok("Password updated successfully"));
     }
 
     private String resolveRefreshToken(String cookieToken, RefreshTokenRequest bodyRequest) {

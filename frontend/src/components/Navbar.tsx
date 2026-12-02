@@ -1,13 +1,20 @@
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback, useRef } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
-import { Bell, LogOut, CheckSquare } from 'lucide-react';
-import { notificationApi } from '../api/endpoints';
+import { Bell, LogOut, CheckSquare, Check, CheckCheck, Clock, ArrowRight, Trash2 } from 'lucide-react';
+import { notificationApi, taskApi } from '../api/endpoints';
+import type { NotificationItem } from '../types';
+
+const PREVIEW_LIMIT = 6;
 
 export const Navbar: React.FC = () => {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
   const [unreadCount, setUnreadCount] = useState<number>(0);
+  const [isOpen, setIsOpen] = useState(false);
+  const [previewItems, setPreviewItems] = useState<NotificationItem[]>([]);
+  const [loadingPreview, setLoadingPreview] = useState(false);
+  const dropdownRef = useRef<HTMLDivElement>(null);
 
   const fetchUnreadCount = useCallback(async () => {
     if (!user) return;
@@ -19,16 +26,36 @@ export const Navbar: React.FC = () => {
     }
   }, [user]);
 
+  const fetchPreview = useCallback(async () => {
+    if (!user) return;
+    try {
+      setLoadingPreview(true);
+      const res = await notificationApi.list(0, PREVIEW_LIMIT);
+      setPreviewItems(res.content);
+    } catch {
+      // ignore
+    } finally {
+      setLoadingPreview(false);
+    }
+  }, [user]);
+
   useEffect(() => {
     if (!user) {
       setUnreadCount(0);
+      setPreviewItems([]);
+      setIsOpen(false);
       return;
     }
 
     fetchUnreadCount();
 
     const intervalId = window.setInterval(fetchUnreadCount, 15000);
-    const handleUpdated = () => fetchUnreadCount();
+    const handleUpdated = () => {
+      fetchUnreadCount();
+      if (isOpen) {
+        fetchPreview();
+      }
+    };
     const handleFocus = () => fetchUnreadCount();
 
     window.addEventListener('notifications:updated', handleUpdated);
@@ -39,7 +66,99 @@ export const Navbar: React.FC = () => {
       window.removeEventListener('notifications:updated', handleUpdated);
       window.removeEventListener('focus', handleFocus);
     };
-  }, [user, fetchUnreadCount]);
+  }, [user, isOpen, fetchUnreadCount, fetchPreview]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+
+    const handleClickOutside = (e: MouseEvent) => {
+      if (dropdownRef.current && !dropdownRef.current.contains(e.target as Node)) {
+        setIsOpen(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setIsOpen(false);
+      }
+    };
+
+    document.addEventListener('mousedown', handleClickOutside);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [isOpen]);
+
+  const handleToggleDropdown = () => {
+    const next = !isOpen;
+    setIsOpen(next);
+    if (next) {
+      fetchUnreadCount();
+      fetchPreview();
+    }
+  };
+
+  const handleMarkRead = async (e: React.MouseEvent, id: string) => {
+    e.stopPropagation();
+    try {
+      await notificationApi.markRead(id);
+      setPreviewItems((prev) => prev.map((item) => (item.id === id ? { ...item, read: true } : item)));
+      setUnreadCount((c) => Math.max(0, c - 1));
+      window.dispatchEvent(new CustomEvent('notifications:updated'));
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleDelete = async (e: React.MouseEvent, item: NotificationItem) => {
+    e.stopPropagation();
+    try {
+      await notificationApi.delete(item.id);
+      setPreviewItems((prev) => prev.filter((n) => n.id !== item.id));
+      if (!item.read) {
+        setUnreadCount((c) => Math.max(0, c - 1));
+      }
+      window.dispatchEvent(new CustomEvent('notifications:updated'));
+      await fetchPreview();
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleMarkAllRead = async () => {
+    try {
+      await notificationApi.markAllRead();
+      setPreviewItems((prev) => prev.map((item) => ({ ...item, read: true })));
+      setUnreadCount(0);
+      window.dispatchEvent(new CustomEvent('notifications:updated'));
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleOpenNotification = async (item: NotificationItem) => {
+    setIsOpen(false);
+    if (!item.read) {
+      notificationApi
+        .markRead(item.id)
+        .then(() => {
+          setUnreadCount((c) => Math.max(0, c - 1));
+          window.dispatchEvent(new CustomEvent('notifications:updated'));
+        })
+        .catch(() => {});
+    }
+    if (item.referenceId) {
+      try {
+        const task = await taskApi.get(item.referenceId);
+        navigate(`/projects/${task.projectId}/tasks/${task.id}`);
+        return;
+      } catch {
+        // fall through to notifications page
+      }
+    }
+    navigate('/notifications');
+  };
 
   const handleLogout = async () => {
     await logout();
@@ -58,25 +177,145 @@ export const Navbar: React.FC = () => {
       </div>
 
       <div className="flex items-center gap-4">
-        <Link
-          to="/notifications"
-          className="relative p-2 text-slate-500 hover:text-slate-800 hover:bg-slate-100 rounded-lg transition-colors"
-          title="Notifications"
-        >
-          <Bell className="h-5 w-5" />
-          {unreadCount > 0 && (
-            <span className="absolute top-1.5 right-1.5 flex h-4 min-w-[16px] px-1 items-center justify-center rounded-full bg-rose-500 text-[10px] font-bold text-white">
-              {unreadCount > 9 ? '9+' : unreadCount}
-            </span>
+        <div className="relative" ref={dropdownRef}>
+          <button
+            type="button"
+            onClick={handleToggleDropdown}
+            aria-expanded={isOpen}
+            aria-haspopup="true"
+            className={`relative p-2 rounded-lg transition-colors cursor-pointer ${
+              isOpen
+                ? 'bg-indigo-50 text-indigo-600'
+                : 'text-slate-500 hover:text-slate-800 hover:bg-slate-100'
+            }`}
+            title="Notifications"
+          >
+            <Bell className="h-5 w-5" />
+            {unreadCount > 0 && (
+              <span className="absolute top-1.5 right-1.5 flex h-4 min-w-[16px] px-1 items-center justify-center rounded-full bg-rose-500 text-[10px] font-bold text-white">
+                {unreadCount > 9 ? '9+' : unreadCount}
+              </span>
+            )}
+          </button>
+
+          {isOpen && (
+            <div className="absolute right-0 mt-2 w-80 sm:w-96 rounded-2xl bg-white shadow-xl border border-slate-200 overflow-hidden z-50">
+              <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3">
+                <div className="flex items-center gap-2">
+                  <h3 className="text-sm font-bold text-slate-900">Notifications</h3>
+                  {unreadCount > 0 && (
+                    <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-[10px] font-bold text-indigo-700">
+                      {unreadCount} unread
+                    </span>
+                  )}
+                </div>
+
+                {unreadCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={handleMarkAllRead}
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-indigo-600 hover:text-indigo-800 cursor-pointer"
+                  >
+                    <CheckCheck className="h-3.5 w-3.5" />
+                    <span>Mark all read</span>
+                  </button>
+                )}
+              </div>
+
+              <div className="max-h-96 overflow-y-auto divide-y divide-slate-100">
+                {loadingPreview && previewItems.length === 0 ? (
+                  <div className="flex h-32 items-center justify-center">
+                    <div className="h-5 w-5 animate-spin rounded-full border-2 border-indigo-600 border-t-transparent" />
+                  </div>
+                ) : previewItems.length === 0 ? (
+                  <div className="py-10 px-4 text-center">
+                    <Bell className="mx-auto h-8 w-8 text-slate-300" />
+                    <p className="mt-2 text-xs font-semibold text-slate-700">All caught up!</p>
+                    <p className="mt-0.5 text-[11px] text-slate-400">No notifications right now.</p>
+                  </div>
+                ) : (
+                  previewItems.map((n) => (
+                    <div
+                      key={n.id}
+                      onClick={() => handleOpenNotification(n)}
+                      className={`group px-4 py-3 flex items-start justify-between gap-2.5 cursor-pointer transition-colors ${
+                        n.read ? 'bg-white hover:bg-slate-50' : 'bg-indigo-50/40 hover:bg-indigo-50/70'
+                      }`}
+                    >
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex items-center gap-1.5">
+                          {!n.read && <span className="h-2 w-2 rounded-full bg-indigo-600 shrink-0" />}
+                          <p className="text-xs font-semibold text-slate-900 truncate" title={n.title}>
+                            {n.title}
+                          </p>
+                        </div>
+                        <p className="text-[11px] text-slate-600 line-clamp-2 break-words">{n.message}</p>
+                        <div className="flex items-center gap-2 text-[10px] text-slate-400">
+                          <span className="flex items-center gap-1">
+                            <Clock className="h-2.5 w-2.5" />
+                            <span>{new Date(n.createdAt).toLocaleString()}</span>
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-1 shrink-0 pt-0.5">
+                        {!n.read && (
+                          <button
+                            type="button"
+                            onClick={(e) => handleMarkRead(e, n.id)}
+                            className="rounded p-1 text-indigo-600 hover:bg-indigo-100 cursor-pointer"
+                            title="Mark as read"
+                          >
+                            <Check className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={(e) => handleDelete(e, n)}
+                          className="rounded p-1 text-slate-400 opacity-0 group-hover:opacity-100 hover:bg-rose-50 hover:text-rose-600 transition-all cursor-pointer"
+                          title="Delete notification"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+
+              <Link
+                to="/notifications"
+                onClick={() => setIsOpen(false)}
+                className="flex items-center justify-center gap-1.5 border-t border-slate-100 bg-slate-50/80 px-4 py-2.5 text-xs font-semibold text-indigo-600 hover:bg-slate-100 hover:text-indigo-700 transition-colors"
+              >
+                <span>View all notifications</span>
+                <ArrowRight className="h-3.5 w-3.5" />
+              </Link>
+            </div>
           )}
-        </Link>
+        </div>
 
         {user && (
           <div className="flex items-center gap-3 border-l border-slate-200 pl-4">
-            <div className="flex flex-col text-right">
-              <span className="text-sm font-semibold text-slate-900">{user.name}</span>
-              <span className="text-xs text-slate-500">{user.email}</span>
-            </div>
+            <Link
+              to="/profile"
+              title="View my profile"
+              className="flex items-center gap-2.5 rounded-lg px-2 py-1 hover:bg-slate-100 transition-colors"
+            >
+              <div className="hidden sm:flex flex-col text-right">
+                <span className="text-sm font-semibold text-slate-900">{user.name}</span>
+                <span className="text-xs text-slate-500">{user.email}</span>
+              </div>
+              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-indigo-600 text-xs font-bold text-white shadow-2xs">
+                {user.name
+                  .trim()
+                  .split(/\s+/)
+                  .slice(0, 2)
+                  .map((p) => p[0])
+                  .join('')
+                  .toUpperCase()}
+              </div>
+            </Link>
             <button
               onClick={handleLogout}
               className="flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50 hover:text-rose-600 transition-colors cursor-pointer"
