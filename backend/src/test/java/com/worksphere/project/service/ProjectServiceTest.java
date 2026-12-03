@@ -39,6 +39,10 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 
 @ExtendWith(MockitoExtension.class)
 class ProjectServiceTest {
@@ -225,5 +229,51 @@ class ProjectServiceTest {
 
         assertThat(response.userId()).isEqualTo(targetUserId);
         assertThat(response.role()).isEqualTo(ProjectMemberRole.MEMBER);
+    }
+
+    @Test
+    void listWorkspaceProjects_forwardsManagerFilterAndHydratesLead() {
+        UUID leadId = UUID.randomUUID();
+        User lead = User.builder().id(leadId).name("Priya").email("priya@worksphere.io").build();
+        Project proj = Project.builder()
+                .id(projectId)
+                .workspace(workspace)
+                .name("Platform API")
+                .status(ProjectStatus.IN_PROGRESS)
+                .deleted(false)
+                .createdAt(Instant.now())
+                .build();
+        ProjectMember managerMembership = ProjectMember.builder()
+                .id(UUID.randomUUID())
+                .project(proj)
+                .user(lead)
+                .role(ProjectMemberRole.MANAGER)
+                .build();
+
+        Pageable pageable = PageRequest.of(0, 9);
+        when(projectRepository.findAllActiveByWorkspaceId(workspaceId, ProjectStatus.IN_PROGRESS, "api", leadId, pageable))
+                .thenReturn(new PageImpl<>(List.of(proj), pageable, 1));
+        when(projectMemberRepository.findManagersByProjectIds(List.of(projectId)))
+                .thenReturn(List.of(managerMembership));
+
+        var result = projectService.listWorkspaceProjects(
+                workspaceId, ProjectStatus.IN_PROGRESS, "  api  ", leadId, creatorId, pageable);
+
+        assertThat(result.content()).hasSize(1);
+        assertThat(result.content().get(0).managerId()).isEqualTo(leadId);
+        assertThat(result.content().get(0).managerName()).isEqualTo("Priya");
+    }
+
+    @Test
+    void listWorkspaceProjects_routesLeadSortToLeadQuery() {
+        Pageable leadAsc = PageRequest.of(0, 12, Sort.by(Sort.Direction.ASC, "lead"));
+        Pageable unsorted = PageRequest.of(0, 12);
+
+        when(projectRepository.findAllActiveByWorkspaceIdOrderByLeadAsc(workspaceId, null, null, null, unsorted))
+                .thenReturn(new PageImpl<>(List.of(), unsorted, 0));
+
+        var result = projectService.listWorkspaceProjects(workspaceId, null, null, null, creatorId, leadAsc);
+        assertThat(result.content()).isEmpty();
+        verify(projectRepository).findAllActiveByWorkspaceIdOrderByLeadAsc(workspaceId, null, null, null, unsorted);
     }
 }

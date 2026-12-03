@@ -1,7 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import { projectApi, workspaceApi } from '../../api/endpoints';
+import { CustomSelect } from '../../components/TaskDetailControls';
 import type { Project, ProjectStatus, WorkspaceMember } from '../../types';
 import { AlertCircle, Trash2, X } from 'lucide-react';
+
+import { RichTextEditor } from '../../components/RichTextEditor';
 
 interface EditProjectModalProps {
   project: Project | null;
@@ -102,7 +105,7 @@ export const EditProjectModal: React.FC<EditProjectModalProps> = ({
       onClick={onClose}
     >
       <div
-        className="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl border border-slate-200"
+        className="w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-2xl bg-white p-6 shadow-xl border border-slate-200"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between">
@@ -139,47 +142,47 @@ export const EditProjectModal: React.FC<EditProjectModalProps> = ({
           </div>
 
           <div>
-            <label className="block text-xs font-semibold uppercase text-slate-700">Description</label>
-            <textarea
-              rows={3}
+            <label className="mb-1 block text-xs font-semibold uppercase text-slate-700">Description</label>
+            <RichTextEditor
+              rows={4}
               maxLength={3000}
               value={description}
-              onChange={(e) => setDescription(e.target.value)}
+              onChange={setDescription}
               placeholder="What is the goal of this project?"
-              className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-hidden"
             />
           </div>
 
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-semibold uppercase text-slate-700">Status</label>
-              <select
+              <label className="mb-1 block text-xs font-semibold uppercase text-slate-700">Status</label>
+              <CustomSelect<ProjectStatus>
                 value={status}
-                onChange={(e) => setStatus(e.target.value as ProjectStatus)}
-                className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 shadow-2xs focus:border-indigo-500 focus:outline-hidden cursor-pointer"
-              >
-                <option value="PLANNED">Planned</option>
-                <option value="IN_PROGRESS">In Progress</option>
-                <option value="ON_HOLD">On Hold</option>
-                <option value="COMPLETED">Completed</option>
-                <option value="ARCHIVED">Archived</option>
-              </select>
+                onChange={(val) => setStatus(val)}
+                options={[
+                  { value: 'PLANNED', label: 'Planned' },
+                  { value: 'IN_PROGRESS', label: 'In Progress' },
+                  { value: 'ON_HOLD', label: 'On Hold' },
+                  { value: 'COMPLETED', label: 'Completed' },
+                  { value: 'ARCHIVED', label: 'Archived' },
+                ]}
+                triggerClassName="w-full px-3 py-2 text-sm font-medium"
+              />
             </div>
 
             <div>
-              <label className="block text-xs font-semibold uppercase text-slate-700">Project Lead</label>
-              <select
+              <label className="mb-1 block text-xs font-semibold uppercase text-slate-700">Project Lead</label>
+              <CustomSelect
                 value={managerId}
-                onChange={(e) => setManagerId(e.target.value)}
-                className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 shadow-2xs focus:border-indigo-500 focus:outline-hidden cursor-pointer"
-              >
-                {!managerId && <option value="">Keep current</option>}
-                {workspaceMembers.map((m) => (
-                  <option key={m.userId} value={m.userId}>
-                    {m.name}
-                  </option>
-                ))}
-              </select>
+                onChange={(val) => setManagerId(val)}
+                options={[
+                  ...(!managerId ? [{ value: '', label: 'Keep current' }] : []),
+                  ...workspaceMembers.map((m) => ({ value: m.userId, label: m.name })),
+                ]}
+                placeholder="Keep current"
+                align="right"
+                minMenuWidth={200}
+                triggerClassName="w-full px-3 py-2 text-sm font-medium"
+              />
             </div>
           </div>
 

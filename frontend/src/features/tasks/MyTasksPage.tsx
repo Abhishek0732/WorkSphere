@@ -1,6 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import { stageApi, taskApi } from '../../api/endpoints';
 import { PaginationControls } from '../../components/PaginationControls';
+import { MyTasksTableSkeleton } from '../../components/Skeletons';
+import { CustomSelect } from '../../components/TaskDetailControls';
+import { stripMarkdown } from '../comments/RichCommentContent';
 import type { ProjectStage, Task, TaskPriority, TaskStatus } from '../../types';
 import {
   CheckSquare,
@@ -195,36 +198,36 @@ export const MyTasksPage: React.FC = () => {
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
-          <select
+          <CustomSelect
             value={selectedStage}
-            onChange={(e) => {
-              setSelectedStage(e.target.value);
+            onChange={(val) => {
+              setSelectedStage(val);
               setPage(0);
             }}
-            className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 shadow-2xs focus:border-indigo-500 focus:outline-hidden cursor-pointer"
-          >
-            <option value="">All Stages</option>
-            {knownStageNames.map((stageName) => (
-              <option key={stageName} value={stageName}>
-                {stageName}
-              </option>
-            ))}
-          </select>
+            options={[
+              { value: '', label: 'All Stages' },
+              ...knownStageNames.map((stageName) => ({ value: stageName, label: stageName })),
+            ]}
+            minMenuWidth={170}
+            triggerClassName="px-3 py-2 text-xs font-semibold"
+          />
 
-          <select
+          <CustomSelect<TaskPriority | ''>
             value={selectedPriority}
-            onChange={(e) => {
-              setSelectedPriority(e.target.value as TaskPriority | '');
+            onChange={(val) => {
+              setSelectedPriority(val);
               setPage(0);
             }}
-            className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 shadow-2xs focus:border-indigo-500 focus:outline-hidden cursor-pointer"
-          >
-            <option value="">All Priorities</option>
-            <option value="URGENT">Urgent</option>
-            <option value="HIGH">High</option>
-            <option value="MEDIUM">Medium</option>
-            <option value="LOW">Low</option>
-          </select>
+            options={[
+              { value: '', label: 'All Priorities' },
+              { value: 'URGENT', label: 'Urgent', badgeClass: getPriorityBadge('URGENT') },
+              { value: 'HIGH', label: 'High', badgeClass: getPriorityBadge('HIGH') },
+              { value: 'MEDIUM', label: 'Medium', badgeClass: getPriorityBadge('MEDIUM') },
+              { value: 'LOW', label: 'Low', badgeClass: getPriorityBadge('LOW') },
+            ]}
+            minMenuWidth={165}
+            triggerClassName="px-3 py-2 text-xs font-semibold"
+          />
 
           {hasActiveFilters && (
             <button
@@ -246,9 +249,7 @@ export const MyTasksPage: React.FC = () => {
       )}
 
       {loading ? (
-        <div className="flex h-48 items-center justify-center">
-          <div className="h-7 w-7 animate-spin rounded-full border-2 border-indigo-600 border-t-transparent" />
-        </div>
+        <MyTasksTableSkeleton />
       ) : tasks.length === 0 ? (
         <div className="rounded-2xl border-2 border-dashed border-slate-200 bg-white p-12 text-center">
           <CheckSquare className="mx-auto h-12 w-12 text-slate-300" />
@@ -313,7 +314,7 @@ export const MyTasksPage: React.FC = () => {
                       </div>
 
                       {task.description && (
-                        <p className="text-xs text-slate-500 line-clamp-1">{task.description}</p>
+                        <p className="text-xs text-slate-500 line-clamp-1">{stripMarkdown(task.description)}</p>
                       )}
 
                       <p className="text-[11px] text-slate-400">
@@ -374,19 +375,16 @@ export const MyTasksPage: React.FC = () => {
                     {/* Stage Selector & Board Link */}
                     <div className="lg:col-span-2 flex items-center lg:justify-end gap-2">
                       {projectStages.length > 0 ? (
-                        <select
+                        <CustomSelect
                           value={task.stageId || ''}
-                          onChange={(e) => handleStageChange(task, e.target.value)}
-                          className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-900 shadow-2xs focus:border-indigo-500 focus:outline-hidden cursor-pointer max-w-[140px] truncate"
+                          options={projectStages.map((stage) => ({ value: stage.id, label: stage.name }))}
+                          onChange={(stageId) => handleStageChange(task, stageId)}
+                          placeholder={task.status}
+                          align="right"
+                          minMenuWidth={170}
+                          triggerClassName="px-2.5 py-1.5 text-xs font-semibold max-w-[140px]"
                           title="Move task to another stage"
-                        >
-                          {!task.stageId && <option value="" disabled>{task.status}</option>}
-                          {projectStages.map((stage) => (
-                            <option key={stage.id} value={stage.id}>
-                              {stage.name}
-                            </option>
-                          ))}
-                        </select>
+                        />
                       ) : (
                         <span className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-700">
                           {task.status}

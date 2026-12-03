@@ -50,9 +50,11 @@ public class ProjectController {
             @PathVariable("id") UUID workspaceId,
             @RequestParam(name = "status", required = false) ProjectStatus status,
             @RequestParam(name = "q", required = false) String search,
+            @RequestParam(name = "managerId", required = false) UUID managerId,
             @PageableDefault(size = 20, sort = "createdAt", direction = Sort.Direction.DESC) Pageable pageable) {
         UUID currentUserId = SecurityUtils.getCurrentUserId();
-        PagedResponse<ProjectResponse> response = projectService.listWorkspaceProjects(workspaceId, status, search, currentUserId, pageable);
+        PagedResponse<ProjectResponse> response = projectService.listWorkspaceProjects(
+                workspaceId, status, search, managerId, currentUserId, pageable);
         return ResponseEntity.ok(ApiResponse.ok(response));
     }
 

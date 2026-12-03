@@ -223,4 +223,31 @@ class AuthServiceTest {
         assertThat(user.getPassword()).isEqualTo("encoded-new");
         verify(userRepository).save(user);
     }
+
+    @Test
+    void updateProfile_savesValidAvatarAndRejectsUnsafeSvgAvatar() {
+        UUID userId = UUID.randomUUID();
+        User user = User.builder()
+                .id(userId)
+                .name("Alice")
+                .email("alice@example.com")
+                .role(Role.TEAM_MEMBER)
+                .status(UserStatus.ACTIVE)
+                .build();
+
+        when(userRepository.findById(userId)).thenReturn(Optional.of(user));
+        when(userRepository.save(any(User.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        String pngDataUrl = "data:image/png;base64,iVBORw0KGgo=";
+        UserResponse updated = authService.updateProfile(userId, new UpdateProfileRequest("Alice", pngDataUrl, false));
+        assertThat(updated.avatarUrl()).isEqualTo(pngDataUrl);
+
+        UserResponse cleared = authService.updateProfile(userId, new UpdateProfileRequest("Alice", null, true));
+        assertThat(cleared.avatarUrl()).isNull();
+
+        assertThatThrownBy(() -> authService.updateProfile(
+                userId, new UpdateProfileRequest("Alice", "data:image/svg+xml;base64,PHN2Zz4=", false)))
+                .isInstanceOf(BadRequestException.class)
+                .hasMessageContaining("Avatar image must be a PNG, JPEG, WebP, or GIF");
+    }
 }

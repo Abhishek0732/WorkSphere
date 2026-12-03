@@ -15,6 +15,7 @@ public record ProjectResponse(
         LocalDate endDate,
         UUID managerId,
         String managerName,
+        String managerAvatarUrl,
         Instant createdAt,
         Instant updatedAt
 ) {

@@ -2,6 +2,21 @@ import React, { useState } from 'react';
 import { AtSign, X, Maximize2 } from 'lucide-react';
 import type { WorkspaceMember } from '../../types';
 
+export const stripMarkdown = (text?: string): string => {
+  if (!text) return '';
+  return text
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, '[image]')
+    .replace(/^#{1,6}\s+/gm, '')
+    .replace(/^>\s?/gm, '')
+    .replace(/^[-*]\s+/gm, '')
+    .replace(/^\d+\.\s+/gm, '')
+    .replace(/\*\*([^*]+)\*\*/g, '$1')
+    .replace(/\*([^*]+)\*/g, '$1')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/\s+/g, ' ')
+    .trim();
+};
+
 interface RichCommentContentProps {
   content: string;
   members?: WorkspaceMember[];
@@ -120,6 +135,29 @@ export const RichCommentContent: React.FC<RichCommentContentProps> = ({ content,
           );
         }
 
+        // Headings (#, ##, ###)
+        if (trimmed.startsWith('### ')) {
+          return (
+            <h5 key={lIdx} className="text-xs font-bold text-slate-900 pt-1">
+              {renderFormattedText(trimmed.slice(4))}
+            </h5>
+          );
+        }
+        if (trimmed.startsWith('## ')) {
+          return (
+            <h4 key={lIdx} className="text-sm font-bold text-slate-900 pt-1">
+              {renderFormattedText(trimmed.slice(3))}
+            </h4>
+          );
+        }
+        if (trimmed.startsWith('# ')) {
+          return (
+            <h3 key={lIdx} className="text-base font-bold text-slate-900 pt-1">
+              {renderFormattedText(trimmed.slice(2))}
+            </h3>
+          );
+        }
+
         // Check for Blockquote
         if (trimmed.startsWith('> ')) {
           return (
@@ -132,7 +170,18 @@ export const RichCommentContent: React.FC<RichCommentContentProps> = ({ content,
           );
         }
 
-        // Check for List item
+        // Check for Ordered List item
+        const orderedMatch = trimmed.match(/^(\d+)\.\s+(.*)$/);
+        if (orderedMatch) {
+          return (
+            <div key={lIdx} className="ml-2 flex items-start gap-2 text-slate-700">
+              <span className="font-semibold text-slate-500 shrink-0">{orderedMatch[1]}.</span>
+              <span className="min-w-0 flex-1">{renderFormattedText(orderedMatch[2])}</span>
+            </div>
+          );
+        }
+
+        // Check for Bullet List item
         if (trimmed.startsWith('- ') || trimmed.startsWith('* ')) {
           return (
             <li key={lIdx} className="ml-4 list-disc text-slate-700">

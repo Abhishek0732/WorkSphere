@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { workspaceApi, taskApi } from '../../api/endpoints';
+import { DashboardSkeleton } from '../../components/Skeletons';
 import type { Task, Workspace } from '../../types';
 import { Building2, CheckSquare, Plus, ArrowRight, Clock, ShieldCheck } from 'lucide-react';
 
@@ -31,11 +32,7 @@ export const DashboardPage: React.FC = () => {
   }, []);
 
   if (loading) {
-    return (
-      <div className="flex h-64 items-center justify-center">
-        <div className="h-7 w-7 animate-spin rounded-full border-2 border-indigo-600 border-t-transparent" />
-      </div>
-    );
+    return <DashboardSkeleton />;
   }
 
   return (

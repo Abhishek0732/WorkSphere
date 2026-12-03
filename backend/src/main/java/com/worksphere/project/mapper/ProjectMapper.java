@@ -25,6 +25,7 @@ public class ProjectMapper {
                 project.getEndDate(),
                 manager != null ? manager.getId() : null,
                 manager != null ? manager.getName() : null,
+                manager != null ? manager.getAvatarUrl() : null,
                 project.getCreatedAt(),
                 project.getUpdatedAt()
         );
@@ -37,6 +38,7 @@ public class ProjectMapper {
                 member.getUser().getId(),
                 member.getUser().getName(),
                 member.getUser().getEmail(),
+                member.getUser().getAvatarUrl(),
                 member.getRole(),
                 member.getJoinedAt()
         );

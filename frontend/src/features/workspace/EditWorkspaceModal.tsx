@@ -3,6 +3,8 @@ import { workspaceApi } from '../../api/endpoints';
 import type { Workspace } from '../../types';
 import { AlertCircle, Trash2, X } from 'lucide-react';
 
+import { RichTextEditor } from '../../components/RichTextEditor';
+
 interface EditWorkspaceModalProps {
   workspace: Workspace | null;
   canDelete?: boolean;
@@ -76,7 +78,7 @@ export const EditWorkspaceModal: React.FC<EditWorkspaceModalProps> = ({
       onClick={onClose}
     >
       <div
-        className="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl border border-slate-200"
+        className="w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-2xl bg-white p-6 shadow-xl border border-slate-200"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between">
@@ -115,16 +117,15 @@ export const EditWorkspaceModal: React.FC<EditWorkspaceModalProps> = ({
           </div>
 
           <div>
-            <label className="block text-xs font-semibold uppercase text-slate-700">
+            <label className="mb-1 block text-xs font-semibold uppercase text-slate-700">
               Description
             </label>
-            <textarea
-              rows={3}
+            <RichTextEditor
+              rows={4}
               maxLength={2000}
               value={description}
-              onChange={(e) => setDescription(e.target.value)}
+              onChange={setDescription}
               placeholder="What is this workspace for?"
-              className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-hidden"
             />
           </div>
 

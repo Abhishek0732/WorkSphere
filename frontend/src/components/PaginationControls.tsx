@@ -62,3 +62,59 @@ export const PaginationControls: React.FC<PaginationControlsProps> = ({
     </div>
   );
 };
+
+interface InlinePaginationProps {
+  page: number;
+  totalPages: number;
+  totalElements: number;
+  pageSize: number;
+  onPageChange: (nextPage: number) => void;
+}
+
+export const InlinePagination: React.FC<InlinePaginationProps> = ({
+  page,
+  totalPages,
+  totalElements,
+  pageSize,
+  onPageChange,
+}) => {
+  if (totalPages <= 1) {
+    return null;
+  }
+
+  const start = page * pageSize + 1;
+  const end = Math.min((page + 1) * pageSize, totalElements);
+
+  return (
+    <div className="flex items-center gap-2 ml-auto shrink-0">
+      <span className="text-xs text-slate-500 hidden md:inline mr-1">
+        <span className="font-semibold text-slate-800">{start}</span>–
+        <span className="font-semibold text-slate-800">{end}</span> of{' '}
+        <span className="font-semibold text-slate-800">{totalElements}</span>
+      </span>
+      <button
+        type="button"
+        onClick={() => onPageChange(page - 1)}
+        disabled={page <= 0}
+        className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
+        title="Previous page"
+        aria-label="Previous page"
+      >
+        <ChevronLeft className="h-4 w-4" />
+      </button>
+      <span className="px-1 text-xs font-medium text-slate-600">
+        <span className="font-semibold text-slate-900">{page + 1}</span> / {totalPages}
+      </span>
+      <button
+        type="button"
+        onClick={() => onPageChange(page + 1)}
+        disabled={page + 1 >= totalPages}
+        className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
+        title="Next page"
+        aria-label="Next page"
+      >
+        <ChevronRight className="h-4 w-4" />
+      </button>
+    </div>
+  );
+};

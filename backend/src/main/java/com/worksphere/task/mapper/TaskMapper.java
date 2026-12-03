@@ -27,8 +27,10 @@ public class TaskMapper {
                 task.getAssignee() != null ? task.getAssignee().getId() : null,
                 task.getAssignee() != null ? task.getAssignee().getName() : null,
                 task.getAssignee() != null ? task.getAssignee().getEmail() : null,
+                task.getAssignee() != null ? task.getAssignee().getAvatarUrl() : null,
                 task.getCreatedBy().getId(),
                 task.getCreatedBy().getName(),
+                task.getCreatedBy().getAvatarUrl(),
                 task.getVersion(),
                 task.getCreatedAt(),
                 task.getUpdatedAt()

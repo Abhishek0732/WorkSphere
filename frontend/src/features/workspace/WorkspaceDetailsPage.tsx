@@ -2,10 +2,16 @@ import React, { useEffect, useState } from 'react';
 import { useParams, Link, useNavigate } from 'react-router-dom';
 import { workspaceApi, projectApi, analyticsApi } from '../../api/endpoints';
 import { useAuth } from '../../context/AuthContext';
-import { PaginationControls } from '../../components/PaginationControls';
+import { InlinePagination } from '../../components/PaginationControls';
+import { WorkspaceDetailsSkeleton } from '../../components/Skeletons';
+import { CustomSelect } from '../../components/TaskDetailControls';
 import { EditProjectModal } from '../projects/EditProjectModal';
 import { EditWorkspaceModal } from './EditWorkspaceModal';
 import { useDocumentTitle } from '../../hooks/useDocumentTitle';
+import { UserAvatar } from '../../components/UserAvatar';
+import { ProjectStatusBadge } from '../../components/ProjectStatusBadge';
+import { RichTextEditor } from '../../components/RichTextEditor';
+import { RichCommentContent, stripMarkdown } from '../comments/RichCommentContent';
 import type {
   Invitation,
   Project,
@@ -21,13 +27,20 @@ import {
   Mail,
   BarChart3,
   Plus,
-  ArrowRight,
   Pencil,
+  Trash2,
   Search,
   X,
+  ChevronRight,
+  ArrowUpDown,
+  ArrowUp,
+  ArrowDown,
 } from 'lucide-react';
 
-const PROJECTS_PAGE_SIZE = 9;
+const PROJECTS_PAGE_SIZE = 12;
+const MEMBERS_PAGE_SIZE = 12;
+type ProjectSortKey = 'name' | 'status' | 'lead' | 'createdAt';
+type MemberSortKey = 'name' | 'role' | 'joinedAt';
 
 export const WorkspaceDetailsPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
@@ -43,7 +56,15 @@ export const WorkspaceDetailsPage: React.FC = () => {
   const [projectSearchInput, setProjectSearchInput] = useState('');
   const [debouncedProjectSearch, setDebouncedProjectSearch] = useState('');
   const [projectStatusFilter, setProjectStatusFilter] = useState<ProjectStatus | ''>('');
+  const [projectLeadFilter, setProjectLeadFilter] = useState('');
+  const [projectSortBy, setProjectSortBy] = useState<ProjectSortKey>('createdAt');
+  const [projectSortDir, setProjectSortDir] = useState<'asc' | 'desc'>('desc');
   const [members, setMembers] = useState<WorkspaceMember[]>([]);
+  const [memberSearch, setMemberSearch] = useState('');
+  const [memberRoleFilter, setMemberRoleFilter] = useState<Role | ''>('');
+  const [memberSortBy, setMemberSortBy] = useState<MemberSortKey>('name');
+  const [memberSortDir, setMemberSortDir] = useState<'asc' | 'desc'>('asc');
+  const [memberPage, setMemberPage] = useState(0);
   const [invitations, setInvitations] = useState<Invitation[]>([]);
   const [analytics, setAnalytics] = useState<WorkspaceAnalytics | null>(null);
 
@@ -70,11 +91,16 @@ export const WorkspaceDetailsPage: React.FC = () => {
     workspaceId: string,
     page: number,
     status: ProjectStatus | '' = projectStatusFilter,
-    q: string = debouncedProjectSearch
+    q: string = debouncedProjectSearch,
+    managerId: string = projectLeadFilter,
+    sortBy: ProjectSortKey = projectSortBy,
+    sortDir: 'asc' | 'desc' = projectSortDir
   ) => {
     const projRes = await projectApi.list(workspaceId, page, PROJECTS_PAGE_SIZE, {
       status: status || undefined,
       q: q || undefined,
+      managerId: managerId || undefined,
+      sort: `${sortBy},${sortDir}`,
     });
     setProjects(projRes.content);
     setProjectPage(projRes.page);
@@ -91,24 +117,50 @@ export const WorkspaceDetailsPage: React.FC = () => {
 
   useEffect(() => {
     if (!id || !workspace) return;
-    loadProjectsPage(id, 0, projectStatusFilter, debouncedProjectSearch).catch(() => {});
-  }, [projectStatusFilter, debouncedProjectSearch]);
+    loadProjectsPage(
+      id,
+      0,
+      projectStatusFilter,
+      debouncedProjectSearch,
+      projectLeadFilter,
+      projectSortBy,
+      projectSortDir
+    ).catch(() => {});
+  }, [projectStatusFilter, projectLeadFilter, debouncedProjectSearch, projectSortBy, projectSortDir]);
+
+  const fetchAllMembers = async (workspaceId: string): Promise<WorkspaceMember[]> => {
+    const all: WorkspaceMember[] = [];
+    let p = 0;
+    let last = false;
+    while (!last) {
+      const res = await workspaceApi.listMembers(workspaceId, p, 100);
+      all.push(...res.content);
+      last = res.last;
+      p += 1;
+    }
+    return all;
+  };
 
   const loadData = async (targetProjectPage = projectPage) => {
     if (!id) return;
     try {
       setLoading(true);
-      const [ws, projRes, memRes] = await Promise.all([
+      const [ws, projRes, allMembers] = await Promise.all([
         workspaceApi.get(id),
-        projectApi.list(id, targetProjectPage, PROJECTS_PAGE_SIZE),
-        workspaceApi.listMembers(id),
+        projectApi.list(id, targetProjectPage, PROJECTS_PAGE_SIZE, {
+          status: projectStatusFilter || undefined,
+          q: debouncedProjectSearch || undefined,
+          managerId: projectLeadFilter || undefined,
+          sort: `${projectSortBy},${projectSortDir}`,
+        }),
+        fetchAllMembers(id),
       ]);
       setWorkspace(ws);
       setProjects(projRes.content);
       setProjectPage(projRes.page);
       setProjectTotalPages(projRes.totalPages);
       setProjectTotalElements(projRes.totalElements);
-      setMembers(memRes.content);
+      setMembers(allMembers);
 
       if (ws.currentUserRole === 'WORKSPACE_ADMIN') {
         const [invRes, anaRes] = await Promise.all([
@@ -127,6 +179,9 @@ export const WorkspaceDetailsPage: React.FC = () => {
 
   useEffect(() => {
     setProjectPage(0);
+    setMemberPage(0);
+    setMemberSearch('');
+    setMemberRoleFilter('');
     loadData(0);
   }, [id]);
 
@@ -179,10 +234,57 @@ export const WorkspaceDetailsPage: React.FC = () => {
     if (!id || !confirm('Remove this member from the workspace?')) return;
     try {
       await workspaceApi.removeMember(id, userId);
-      loadData();
+      setMembers((prev) => prev.filter((m) => m.userId !== userId));
     } catch (err: unknown) {
       alert(err instanceof Error ? err.message : 'Failed to remove member');
     }
+  };
+
+  const handleMemberRoleChange = async (userId: string, nextRole: Role) => {
+    if (!id) return;
+    try {
+      const updated = await workspaceApi.updateMemberRole(id, userId, nextRole);
+      setMembers((prev) => prev.map((m) => (m.userId === userId ? updated : m)));
+    } catch (err: unknown) {
+      alert(err instanceof Error ? err.message : 'Failed to update member role');
+    }
+  };
+
+  const handleProjectSort = (key: ProjectSortKey) => {
+    if (projectSortBy === key) {
+      setProjectSortDir((prev) => (prev === 'asc' ? 'desc' : 'asc'));
+    } else {
+      setProjectSortBy(key);
+      setProjectSortDir(key === 'createdAt' ? 'desc' : 'asc');
+    }
+  };
+
+  const renderProjectSortIcon = (key: ProjectSortKey) => {
+    if (projectSortBy !== key) return <ArrowUpDown className="h-3 w-3 text-slate-300" />;
+    return projectSortDir === 'asc' ? (
+      <ArrowUp className="h-3 w-3 text-indigo-600" />
+    ) : (
+      <ArrowDown className="h-3 w-3 text-indigo-600" />
+    );
+  };
+
+  const handleMemberSort = (key: MemberSortKey) => {
+    if (memberSortBy === key) {
+      setMemberSortDir((prev) => (prev === 'asc' ? 'desc' : 'asc'));
+    } else {
+      setMemberSortBy(key);
+      setMemberSortDir(key === 'joinedAt' ? 'desc' : 'asc');
+    }
+    setMemberPage(0);
+  };
+
+  const renderMemberSortIcon = (key: MemberSortKey) => {
+    if (memberSortBy !== key) return <ArrowUpDown className="h-3 w-3 text-slate-300" />;
+    return memberSortDir === 'asc' ? (
+      <ArrowUp className="h-3 w-3 text-indigo-600" />
+    ) : (
+      <ArrowDown className="h-3 w-3 text-indigo-600" />
+    );
   };
 
   const handleRevokeInvitation = async (invitationId: string) => {
@@ -195,15 +297,49 @@ export const WorkspaceDetailsPage: React.FC = () => {
     }
   };
 
+  const handleDeleteProject = async (proj: Project) => {
+    if (!id || !confirm(`Are you sure you want to delete project "${proj.name}"?`)) return;
+    try {
+      await projectApi.delete(proj.id);
+      const nextPage = projects.length === 1 && projectPage > 0 ? projectPage - 1 : projectPage;
+      await loadProjectsPage(id, nextPage);
+    } catch (err: unknown) {
+      alert(err instanceof Error ? err.message : 'Failed to delete project');
+    }
+  };
+
   if (loading || !workspace) {
-    return (
-      <div className="flex h-64 items-center justify-center">
-        <div className="h-7 w-7 animate-spin rounded-full border-2 border-indigo-600 border-t-transparent" />
-      </div>
-    );
+    return <WorkspaceDetailsSkeleton />;
   }
 
   const isAdmin = workspace.currentUserRole === 'WORKSPACE_ADMIN';
+
+  const memberQ = memberSearch.trim().toLowerCase();
+  const filteredMembers = members.filter((m) => {
+    if (memberRoleFilter && m.role !== memberRoleFilter) return false;
+    if (memberQ) {
+      const hay = `${m.name} ${m.email} ${m.role}`.toLowerCase();
+      if (!hay.includes(memberQ)) return false;
+    }
+    return true;
+  });
+
+  const sortedMembers = [...filteredMembers].sort((a, b) => {
+    let cmp = 0;
+    if (memberSortBy === 'name') cmp = a.name.localeCompare(b.name);
+    else if (memberSortBy === 'role') cmp = a.role.localeCompare(b.role);
+    else cmp = new Date(a.joinedAt).getTime() - new Date(b.joinedAt).getTime();
+    return memberSortDir === 'asc' ? cmp : -cmp;
+  });
+
+  const hasMemberFilters = Boolean(memberSearch || memberRoleFilter);
+  const memberTotalElements = sortedMembers.length;
+  const memberTotalPages = Math.ceil(memberTotalElements / MEMBERS_PAGE_SIZE);
+  const safeMemberPage = memberTotalPages > 0 ? Math.min(memberPage, memberTotalPages - 1) : 0;
+  const paginatedMembers = sortedMembers.slice(
+    safeMemberPage * MEMBERS_PAGE_SIZE,
+    (safeMemberPage + 1) * MEMBERS_PAGE_SIZE
+  );
 
   return (
     <div className="space-y-6">
@@ -217,7 +353,13 @@ export const WorkspaceDetailsPage: React.FC = () => {
                 {workspace.currentUserRole || 'MEMBER'}
               </span>
             </div>
-            <p className="mt-1 text-sm text-slate-500">{workspace.description || 'No description provided.'}</p>
+            {workspace.description ? (
+              <div className="mt-2 max-w-2xl text-sm text-slate-600">
+                <RichCommentContent content={workspace.description} members={members} />
+              </div>
+            ) : (
+              <p className="mt-1 text-sm text-slate-400 italic">No description provided.</p>
+            )}
             <p className="mt-2 text-xs text-slate-400">Created by {workspace.ownerName}</p>
           </div>
 
@@ -310,48 +452,71 @@ export const WorkspaceDetailsPage: React.FC = () => {
       {/* Tab: Projects */}
       {activeTab === 'projects' && (
         <div className="space-y-4">
-          <div className="rounded-2xl bg-white p-3.5 shadow-xs border border-slate-200 flex flex-col sm:flex-row sm:items-center gap-3">
-            <div className="relative flex-1">
-              <Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
-              <input
-                type="text"
-                value={projectSearchInput}
-                onChange={(e) => setProjectSearchInput(e.target.value)}
-                placeholder="Search workspace projects by name or description..."
-                className="w-full rounded-lg border border-slate-300 bg-white pl-9 pr-8 py-2 text-xs text-slate-900 focus:border-indigo-500 focus:outline-hidden"
-              />
-              {projectSearchInput && (
-                <button
-                  type="button"
-                  onClick={() => setProjectSearchInput('')}
-                  className="absolute right-2.5 top-2.5 text-slate-400 hover:text-slate-600 cursor-pointer"
-                >
-                  <X className="h-3.5 w-3.5" />
-                </button>
-              )}
-            </div>
+          <div className="rounded-2xl bg-white px-4 py-3 shadow-xs border border-slate-200 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2.5 flex-1 min-w-0">
+              <div className="relative w-full sm:w-64 lg:w-72">
+                <Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+                <input
+                  type="text"
+                  value={projectSearchInput}
+                  onChange={(e) => setProjectSearchInput(e.target.value)}
+                  placeholder="Search projects..."
+                  className="w-full rounded-lg border border-slate-300 bg-white pl-9 pr-8 py-2 text-xs text-slate-900 focus:border-indigo-500 focus:outline-hidden"
+                />
+                {projectSearchInput && (
+                  <button
+                    type="button"
+                    onClick={() => setProjectSearchInput('')}
+                    className="absolute right-2.5 top-2.5 text-slate-400 hover:text-slate-600 cursor-pointer"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
 
-            <div className="flex items-center gap-2.5">
-              <select
+              <CustomSelect<ProjectStatus | ''>
                 value={projectStatusFilter}
-                onChange={(e) => setProjectStatusFilter(e.target.value as ProjectStatus | '')}
-                className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 shadow-2xs focus:border-indigo-500 focus:outline-hidden cursor-pointer"
-              >
-                <option value="">All Statuses</option>
-                <option value="PLANNED">Planned</option>
-                <option value="IN_PROGRESS">In Progress</option>
-                <option value="ON_HOLD">On Hold</option>
-                <option value="COMPLETED">Completed</option>
-                <option value="ARCHIVED">Archived</option>
-              </select>
+                onChange={(val) => setProjectStatusFilter(val)}
+                options={[
+                  { value: '', label: 'All Statuses' },
+                  { value: 'PLANNED', label: 'Planned' },
+                  { value: 'IN_PROGRESS', label: 'In Progress' },
+                  { value: 'ON_HOLD', label: 'On Hold' },
+                  { value: 'COMPLETED', label: 'Completed' },
+                  { value: 'ARCHIVED', label: 'Archived' },
+                ]}
+                align="left"
+                minMenuWidth={165}
+                triggerClassName="px-3 py-2 text-xs font-semibold"
+              />
 
-              {(projectSearchInput || projectStatusFilter) && (
+              {members.length > 0 && (
+                <CustomSelect
+                  value={projectLeadFilter}
+                  onChange={(val) => setProjectLeadFilter(val)}
+                  options={[
+                    { value: '', label: 'All Team Leads' },
+                    ...(currentUser
+                      ? [{ value: currentUser.id, label: `Me (${currentUser.name})` }]
+                      : []),
+                    ...members
+                      .filter((m) => !currentUser || m.userId !== currentUser.id)
+                      .map((m) => ({ value: m.userId, label: m.name })),
+                  ]}
+                  align="left"
+                  minMenuWidth={200}
+                  triggerClassName="px-3 py-2 text-xs font-semibold max-w-[180px]"
+                />
+              )}
+
+              {(projectSearchInput || projectStatusFilter || projectLeadFilter) && (
                 <button
                   type="button"
                   onClick={() => {
                     setProjectSearchInput('');
                     setDebouncedProjectSearch('');
                     setProjectStatusFilter('');
+                    setProjectLeadFilter('');
                   }}
                   className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer"
                 >
@@ -360,26 +525,35 @@ export const WorkspaceDetailsPage: React.FC = () => {
                 </button>
               )}
             </div>
+
+            <InlinePagination
+              page={projectPage}
+              totalPages={projectTotalPages}
+              totalElements={projectTotalElements}
+              pageSize={PROJECTS_PAGE_SIZE}
+              onPageChange={handleProjectPageChange}
+            />
           </div>
 
           {projects.length === 0 ? (
             <div className="rounded-2xl border-2 border-dashed border-slate-200 p-12 text-center">
               <FolderKanban className="mx-auto h-12 w-12 text-slate-300" />
               <h3 className="mt-3 text-base font-semibold text-slate-800">
-                {projectSearchInput || projectStatusFilter ? 'No matching projects' : 'No projects yet'}
+                {projectSearchInput || projectStatusFilter || projectLeadFilter ? 'No matching projects' : 'No projects yet'}
               </h3>
               <p className="mt-1 text-sm text-slate-500">
-                {projectSearchInput || projectStatusFilter
-                  ? 'Try adjusting your search or status filter.'
+                {projectSearchInput || projectStatusFilter || projectLeadFilter
+                  ? 'Try adjusting your search or filters.'
                   : 'Create a project to start planning deliverables and tasks.'}
               </p>
-              {projectSearchInput || projectStatusFilter ? (
+              {projectSearchInput || projectStatusFilter || projectLeadFilter ? (
                 <button
                   type="button"
                   onClick={() => {
                     setProjectSearchInput('');
                     setDebouncedProjectSearch('');
                     setProjectStatusFilter('');
+                    setProjectLeadFilter('');
                   }}
                   className="mt-4 inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700 cursor-pointer"
                 >
@@ -396,108 +570,356 @@ export const WorkspaceDetailsPage: React.FC = () => {
               )}
             </div>
           ) : (
-            <div className="grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-3">
-              {projects.map((proj) => (
-                <div
-                  key={proj.id}
-                  className="flex flex-col justify-between rounded-xl bg-white p-6 shadow-xs border border-slate-200 hover:border-slate-300 transition-all"
-                >
-                  <div>
-                    <div className="flex items-center justify-between">
-                      <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-slate-700">
-                        {proj.status}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => setEditingProject(proj)}
-                        className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-indigo-600 transition-colors cursor-pointer"
-                        title="Edit project"
+            <div className="overflow-hidden rounded-2xl bg-white shadow-xs border border-slate-200">
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="border-b border-slate-200 bg-slate-50/70 text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                      <th className="py-3 pl-5 pr-4">
+                        <button
+                          type="button"
+                          onClick={() => handleProjectSort('name')}
+                          className="inline-flex items-center gap-1.5 hover:text-slate-800 cursor-pointer"
+                        >
+                          <span>Project</span>
+                          {renderProjectSortIcon('name')}
+                        </button>
+                      </th>
+                      <th className="py-3 px-4 hidden sm:table-cell">
+                        <button
+                          type="button"
+                          onClick={() => handleProjectSort('status')}
+                          className="inline-flex items-center gap-1.5 hover:text-slate-800 cursor-pointer"
+                        >
+                          <span>Status</span>
+                          {renderProjectSortIcon('status')}
+                        </button>
+                      </th>
+                      <th className="py-3 px-4 hidden md:table-cell">
+                        <button
+                          type="button"
+                          onClick={() => handleProjectSort('lead')}
+                          className="inline-flex items-center gap-1.5 hover:text-slate-800 cursor-pointer"
+                        >
+                          <span>Team Lead</span>
+                          {renderProjectSortIcon('lead')}
+                        </button>
+                      </th>
+                      <th className="py-3 px-4 hidden lg:table-cell">
+                        <button
+                          type="button"
+                          onClick={() => handleProjectSort('createdAt')}
+                          className="inline-flex items-center gap-1.5 hover:text-slate-800 cursor-pointer"
+                        >
+                          <span>Created</span>
+                          {renderProjectSortIcon('createdAt')}
+                        </button>
+                      </th>
+                      <th className="py-3 pl-4 pr-5 text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {projects.map((proj) => (
+                      <tr
+                        key={proj.id}
+                        onClick={() => navigate(`/projects/${proj.id}`)}
+                        className="group hover:bg-slate-50/80 transition-colors cursor-pointer"
                       >
-                        <Pencil className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                    <h3 className="mt-3 text-base font-bold text-slate-900">{proj.name}</h3>
-                    <p className="mt-1 text-xs text-slate-500 line-clamp-2">
-                      {proj.description || 'No description provided.'}
-                    </p>
-                    {proj.managerName && (
-                      <p className="mt-2.5 text-[11px] font-medium text-slate-500">
-                        Lead: <span className="font-semibold text-slate-700">{proj.managerName}</span>
-                      </p>
-                    )}
-                  </div>
-
-                  <div className="mt-6 border-t border-slate-100 pt-4 flex items-center justify-between">
-                    <span className="text-xs text-slate-400">Created: {new Date(proj.createdAt).toLocaleDateString()}</span>
-                    <Link
-                      to={`/projects/${proj.id}`}
-                      className="flex items-center gap-1 text-xs font-semibold text-indigo-600 hover:text-indigo-700"
-                    >
-                      <span>Open Project</span>
-                      <ArrowRight className="h-3.5 w-3.5" />
-                    </Link>
-                  </div>
-                </div>
-              ))}
+                        <td className="py-3.5 pl-5 pr-4 max-w-md">
+                          <div className="flex items-center gap-3 min-w-0">
+                            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-indigo-50 text-indigo-600">
+                              <FolderKanban className="h-4 w-4" />
+                            </div>
+                            <div className="min-w-0">
+                              <Link
+                                to={`/projects/${proj.id}`}
+                                onClick={(e) => e.stopPropagation()}
+                                className="text-sm font-semibold text-slate-900 group-hover:text-indigo-600 transition-colors truncate block"
+                              >
+                                {proj.name}
+                              </Link>
+                              <p className="text-xs text-slate-400 truncate">
+                                {stripMarkdown(proj.description) || 'No description provided.'}
+                              </p>
+                            </div>
+                          </div>
+                        </td>
+                        <td className="py-3.5 px-4 hidden sm:table-cell whitespace-nowrap">
+                          <ProjectStatusBadge status={proj.status} />
+                        </td>
+                        <td className="py-3.5 px-4 hidden md:table-cell whitespace-nowrap">
+                          {proj.managerName ? (
+                            <div className="flex items-center gap-2">
+                              <UserAvatar
+                                name={proj.managerName}
+                                avatarUrl={proj.managerAvatarUrl}
+                                size="sm"
+                              />
+                              <span className="text-xs font-medium text-slate-700 truncate max-w-[160px]">
+                                {proj.managerName}
+                              </span>
+                            </div>
+                          ) : (
+                            <span className="text-xs text-slate-400">Unassigned</span>
+                          )}
+                        </td>
+                        <td className="py-3.5 px-4 hidden lg:table-cell whitespace-nowrap text-xs text-slate-500">
+                          {new Date(proj.createdAt).toLocaleDateString([], {
+                            year: 'numeric',
+                            month: 'short',
+                            day: 'numeric',
+                          })}
+                        </td>
+                        <td className="py-3.5 pl-4 pr-5 text-right whitespace-nowrap">
+                          <div className="inline-flex items-center justify-end gap-1">
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setEditingProject(proj);
+                              }}
+                              className="rounded-lg p-1.5 text-slate-400 hover:bg-indigo-50 hover:text-indigo-600 transition-colors cursor-pointer"
+                              title="Edit project"
+                              aria-label={`Edit project ${proj.name}`}
+                            >
+                              <Pencil className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleDeleteProject(proj);
+                              }}
+                              className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600 transition-colors cursor-pointer"
+                              title="Delete project"
+                              aria-label={`Delete project ${proj.name}`}
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                            <ChevronRight className="h-4 w-4 text-slate-300 group-hover:text-indigo-500 transition-colors" />
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             </div>
-          )}
-
-          {projects.length > 0 && (
-            <PaginationControls
-              page={projectPage}
-              totalPages={projectTotalPages}
-              totalElements={projectTotalElements}
-              pageSize={PROJECTS_PAGE_SIZE}
-              onPageChange={handleProjectPageChange}
-              itemLabel="projects"
-            />
           )}
         </div>
       )}
 
       {/* Tab: Members */}
       {activeTab === 'members' && (
-        <div className="rounded-2xl bg-white p-6 shadow-xs border border-slate-200">
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm text-slate-600">
-              <thead className="border-b border-slate-200 text-xs font-semibold uppercase text-slate-400">
-                <tr>
-                  <th className="py-3 px-4">Member</th>
-                  <th className="py-3 px-4">Role</th>
-                  <th className="py-3 px-4">Joined</th>
-                  {isAdmin && <th className="py-3 px-4 text-right">Actions</th>}
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {members.map((m) => (
-                  <tr key={m.id}>
-                    <td className="py-3 px-4">
-                      <div className="font-semibold text-slate-900">{m.name}</div>
-                      <div className="text-xs text-slate-400">{m.email}</div>
-                    </td>
-                    <td className="py-3 px-4">
-                      <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-700">
-                        {m.role}
-                      </span>
-                    </td>
-                    <td className="py-3 px-4 text-xs">{new Date(m.joinedAt).toLocaleDateString()}</td>
-                    {isAdmin && (
-                      <td className="py-3 px-4 text-right">
-                        {m.userId !== workspace.ownerId && (
-                          <button
-                            onClick={() => handleRemoveMember(m.userId)}
-                            className="text-xs font-medium text-rose-600 hover:text-rose-700"
-                          >
-                            Remove
-                          </button>
-                        )}
-                      </td>
-                    )}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+        <div className="space-y-4">
+          <div className="rounded-2xl bg-white px-4 py-3 shadow-xs border border-slate-200 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2.5 flex-1 min-w-0">
+              <div className="relative w-full sm:w-64 lg:w-72">
+                <Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+                <input
+                  type="text"
+                  value={memberSearch}
+                  onChange={(e) => {
+                    setMemberSearch(e.target.value);
+                    setMemberPage(0);
+                  }}
+                  placeholder="Search members..."
+                  className="w-full rounded-lg border border-slate-300 bg-white pl-9 pr-8 py-2 text-xs text-slate-900 focus:border-indigo-500 focus:outline-hidden"
+                />
+                {memberSearch && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMemberSearch('');
+                      setMemberPage(0);
+                    }}
+                    className="absolute right-2.5 top-2.5 text-slate-400 hover:text-slate-600 cursor-pointer"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
+
+              <CustomSelect<Role | ''>
+                value={memberRoleFilter}
+                onChange={(val) => {
+                  setMemberRoleFilter(val);
+                  setMemberPage(0);
+                }}
+                options={[
+                  { value: '', label: 'All Roles' },
+                  { value: 'WORKSPACE_ADMIN', label: 'Workspace Admin' },
+                  { value: 'PROJECT_MANAGER', label: 'Project Manager' },
+                  { value: 'TEAM_MEMBER', label: 'Team Member' },
+                ]}
+                align="left"
+                minMenuWidth={185}
+                triggerClassName="px-3 py-2 text-xs font-semibold"
+              />
+
+              {hasMemberFilters && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMemberSearch('');
+                    setMemberRoleFilter('');
+                    setMemberPage(0);
+                  }}
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer"
+                >
+                  <X className="h-3.5 w-3.5" />
+                  <span>Reset</span>
+                </button>
+              )}
+            </div>
+
+            <InlinePagination
+              page={safeMemberPage}
+              totalPages={memberTotalPages}
+              totalElements={memberTotalElements}
+              pageSize={MEMBERS_PAGE_SIZE}
+              onPageChange={setMemberPage}
+            />
           </div>
+
+          {sortedMembers.length === 0 ? (
+            <div className="rounded-2xl border-2 border-dashed border-slate-200 bg-white p-12 text-center">
+              <Users className="mx-auto h-12 w-12 text-slate-300" />
+              <h3 className="mt-3 text-base font-semibold text-slate-800">No matching members</h3>
+              <p className="mt-1 text-sm text-slate-500">
+                Try adjusting your search or role filter.
+              </p>
+              {hasMemberFilters && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMemberSearch('');
+                    setMemberRoleFilter('');
+                    setMemberPage(0);
+                  }}
+                  className="mt-4 inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700 cursor-pointer"
+                >
+                  Reset Filters
+                </button>
+              )}
+            </div>
+          ) : (
+            <div className="overflow-hidden rounded-2xl bg-white shadow-xs border border-slate-200">
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="border-b border-slate-200 bg-slate-50/70 text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                      <th className="py-3 pl-5 pr-4">
+                        <button
+                          type="button"
+                          onClick={() => handleMemberSort('name')}
+                          className="inline-flex items-center gap-1.5 hover:text-slate-800 cursor-pointer"
+                        >
+                          <span>Member</span>
+                          {renderMemberSortIcon('name')}
+                        </button>
+                      </th>
+                      <th className="py-3 px-4">
+                        <button
+                          type="button"
+                          onClick={() => handleMemberSort('role')}
+                          className="inline-flex items-center gap-1.5 hover:text-slate-800 cursor-pointer"
+                        >
+                          <span>Role</span>
+                          {renderMemberSortIcon('role')}
+                        </button>
+                      </th>
+                      <th className="py-3 px-4 hidden md:table-cell">
+                        <button
+                          type="button"
+                          onClick={() => handleMemberSort('joinedAt')}
+                          className="inline-flex items-center gap-1.5 hover:text-slate-800 cursor-pointer"
+                        >
+                          <span>Joined</span>
+                          {renderMemberSortIcon('joinedAt')}
+                        </button>
+                      </th>
+                      {isAdmin && <th className="py-3 pl-4 pr-5 text-right">Actions</th>}
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {paginatedMembers.map((m) => {
+                      const isOwner = m.userId === workspace.ownerId;
+                      const isSelf = Boolean(currentUser && m.userId === currentUser.id);
+                      return (
+                        <tr key={m.id} className="hover:bg-slate-50/70 transition-colors">
+                          <td className="py-3.5 pl-5 pr-4">
+                            <div className="flex items-center gap-3 min-w-0">
+                              <UserAvatar name={m.name} avatarUrl={m.avatarUrl} size="lg" />
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-2">
+                                  <span className="text-sm font-semibold text-slate-900 truncate">
+                                    {m.name}
+                                  </span>
+                                  {isOwner && (
+                                    <span className="rounded-md bg-amber-50 border border-amber-200 px-1.5 py-0.5 text-[10px] font-bold uppercase text-amber-700">
+                                      Owner
+                                    </span>
+                                  )}
+                                  {isSelf && (
+                                    <span className="rounded-md bg-indigo-50 border border-indigo-200 px-1.5 py-0.5 text-[10px] font-bold uppercase text-indigo-700">
+                                      You
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="text-xs text-slate-400 truncate">{m.email}</div>
+                              </div>
+                            </div>
+                          </td>
+                          <td className="py-3.5 px-4 whitespace-nowrap">
+                            {isAdmin && !isOwner ? (
+                              <CustomSelect<Role>
+                                value={m.role}
+                                onChange={(nextRole) => handleMemberRoleChange(m.userId, nextRole)}
+                                options={[
+                                  { value: 'WORKSPACE_ADMIN', label: 'Workspace Admin' },
+                                  { value: 'PROJECT_MANAGER', label: 'Project Manager' },
+                                  { value: 'TEAM_MEMBER', label: 'Team Member' },
+                                ]}
+                                minMenuWidth={180}
+                                triggerClassName="px-2.5 py-1 text-xs font-semibold"
+                              />
+                            ) : (
+                              <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-semibold uppercase tracking-wider text-slate-700">
+                                {m.role.replace(/_/g, ' ')}
+                              </span>
+                            )}
+                          </td>
+                          <td className="py-3.5 px-4 hidden md:table-cell whitespace-nowrap text-xs text-slate-500">
+                            {new Date(m.joinedAt).toLocaleDateString([], {
+                              year: 'numeric',
+                              month: 'short',
+                              day: 'numeric',
+                            })}
+                          </td>
+                          {isAdmin && (
+                            <td className="py-3.5 pl-4 pr-5 text-right whitespace-nowrap">
+                              {!isOwner && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleRemoveMember(m.userId)}
+                                  className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600 transition-colors cursor-pointer"
+                                  title="Remove member"
+                                  aria-label={`Remove ${m.name}`}
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              )}
+                            </td>
+                          )}
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
         </div>
       )}
 
@@ -561,7 +983,7 @@ export const WorkspaceDetailsPage: React.FC = () => {
       {/* Create Project Modal */}
       {isProjectModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 backdrop-blur-xs p-4">
-          <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl border border-slate-200">
+          <div className="w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-2xl bg-white p-6 shadow-xl border border-slate-200">
             <h3 className="text-lg font-bold text-slate-900">Create Project</h3>
             <form onSubmit={handleCreateProject} className="mt-4 space-y-4">
               <div>
@@ -576,48 +998,49 @@ export const WorkspaceDetailsPage: React.FC = () => {
                 />
               </div>
               <div>
-                <label className="block text-xs font-semibold uppercase text-slate-700">Description</label>
-                <textarea
-                  rows={3}
+                <label className="mb-1 block text-xs font-semibold uppercase text-slate-700">Description</label>
+                <RichTextEditor
+                  rows={4}
+                  maxLength={3000}
                   value={projectDesc}
-                  onChange={(e) => setProjectDesc(e.target.value)}
+                  onChange={setProjectDesc}
                   placeholder="What is the goal of this project?"
-                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-hidden"
                 />
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-semibold uppercase text-slate-700">Initial Status</label>
-                  <select
+                  <label className="mb-1 block text-xs font-semibold uppercase text-slate-700">Initial Status</label>
+                  <CustomSelect<ProjectStatus>
                     value={projectStatus}
-                    onChange={(e) => setProjectStatus(e.target.value as ProjectStatus)}
-                    className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 shadow-2xs focus:border-indigo-500 focus:outline-hidden cursor-pointer"
-                  >
-                    <option value="PLANNED">Planned</option>
-                    <option value="IN_PROGRESS">In Progress</option>
-                    <option value="ON_HOLD">On Hold</option>
-                    <option value="COMPLETED">Completed</option>
-                  </select>
+                    onChange={(val) => setProjectStatus(val)}
+                    options={[
+                      { value: 'PLANNED', label: 'Planned' },
+                      { value: 'IN_PROGRESS', label: 'In Progress' },
+                      { value: 'ON_HOLD', label: 'On Hold' },
+                      { value: 'COMPLETED', label: 'Completed' },
+                    ]}
+                    triggerClassName="w-full px-3 py-2 text-sm font-medium"
+                  />
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold uppercase text-slate-700">Project Lead</label>
-                  <select
+                  <label className="mb-1 block text-xs font-semibold uppercase text-slate-700">Project Lead</label>
+                  <CustomSelect
                     value={projectManagerId}
-                    onChange={(e) => setProjectManagerId(e.target.value)}
-                    className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 shadow-2xs focus:border-indigo-500 focus:outline-hidden cursor-pointer"
-                  >
-                    <option value="">
-                      {currentUser ? `Me (${currentUser.name})` : 'Creator (Default)'}
-                    </option>
-                    {members
-                      .filter((m) => !currentUser || m.userId !== currentUser.id)
-                      .map((m) => (
-                        <option key={m.userId} value={m.userId}>
-                          {m.name} ({m.role})
-                        </option>
-                      ))}
-                  </select>
+                    onChange={(val) => setProjectManagerId(val)}
+                    options={[
+                      {
+                        value: '',
+                        label: currentUser ? `Me (${currentUser.name})` : 'Creator (Default)',
+                      },
+                      ...members
+                        .filter((m) => !currentUser || m.userId !== currentUser.id)
+                        .map((m) => ({ value: m.userId, label: `${m.name} (${m.role})` })),
+                    ]}
+                    align="right"
+                    minMenuWidth={220}
+                    triggerClassName="w-full px-3 py-2 text-sm font-medium"
+                  />
                 </div>
               </div>
 
@@ -659,16 +1082,17 @@ export const WorkspaceDetailsPage: React.FC = () => {
                 />
               </div>
               <div>
-                <label className="block text-xs font-semibold uppercase text-slate-700">Assigned Role</label>
-                <select
+                <label className="mb-1 block text-xs font-semibold uppercase text-slate-700">Assigned Role</label>
+                <CustomSelect<Role>
                   value={inviteRole}
-                  onChange={(e) => setInviteRole(e.target.value as Role)}
-                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 shadow-2xs focus:border-indigo-500 focus:outline-hidden cursor-pointer"
-                >
-                  <option value="TEAM_MEMBER">Team Member</option>
-                  <option value="PROJECT_MANAGER">Project Manager</option>
-                  <option value="WORKSPACE_ADMIN">Workspace Admin</option>
-                </select>
+                  onChange={(val) => setInviteRole(val)}
+                  options={[
+                    { value: 'TEAM_MEMBER', label: 'Team Member' },
+                    { value: 'PROJECT_MANAGER', label: 'Project Manager' },
+                    { value: 'WORKSPACE_ADMIN', label: 'Workspace Admin' },
+                  ]}
+                  triggerClassName="w-full px-3 py-2 text-sm font-medium"
+                />
               </div>
 
               <div className="flex items-center justify-end gap-3 pt-3">

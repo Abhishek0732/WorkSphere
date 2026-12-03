@@ -13,6 +13,7 @@ public class CommentMapper {
                 comment.getTask().getId(),
                 comment.getAuthor().getId(),
                 comment.getAuthor().getName(),
+                comment.getAuthor().getAvatarUrl(),
                 comment.getContent(),
                 comment.getCreatedAt(),
                 comment.getUpdatedAt()

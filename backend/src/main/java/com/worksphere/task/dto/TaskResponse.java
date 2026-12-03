@@ -18,8 +18,10 @@ public record TaskResponse(
         UUID assigneeId,
         String assigneeName,
         String assigneeEmail,
+        String assigneeAvatarUrl,
         UUID createdById,
         String createdByName,
+        String createdByAvatarUrl,
         Long version,
         Instant createdAt,
         Instant updatedAt

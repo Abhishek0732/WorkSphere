@@ -4,6 +4,9 @@ import { projectApi, stageApi, taskApi, workspaceApi } from '../../api/endpoints
 import { useAuth } from '../../context/AuthContext';
 import { EditProjectModal } from './EditProjectModal';
 import { useDocumentTitle } from '../../hooks/useDocumentTitle';
+import { UserAvatar } from '../../components/UserAvatar';
+import { ProjectBoardSkeleton } from '../../components/Skeletons';
+import { AssigneeDropdown, CustomSelect } from '../../components/TaskDetailControls';
 import type {
   Comment,
   Project,
@@ -32,35 +35,8 @@ import {
   Link2,
 } from 'lucide-react';
 import { RichCommentEditor } from '../comments/RichCommentEditor';
-import { RichCommentContent } from '../comments/RichCommentContent';
-
-export const getInitials = (name?: string) => {
-  if (!name) return '?';
-  const parts = name.trim().split(/\s+/);
-  if (parts.length === 1) return parts[0].substring(0, 2).toUpperCase();
-  return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
-};
-
-const AVATAR_COLORS = [
-  'bg-indigo-600 text-white',
-  'bg-blue-600 text-white',
-  'bg-emerald-600 text-white',
-  'bg-violet-600 text-white',
-  'bg-amber-600 text-white',
-  'bg-rose-600 text-white',
-  'bg-teal-600 text-white',
-  'bg-cyan-600 text-white',
-  'bg-purple-600 text-white',
-];
-
-export const getAvatarColor = (name?: string) => {
-  if (!name) return 'bg-slate-400 text-white';
-  let hash = 0;
-  for (let i = 0; i < name.length; i++) {
-    hash = name.charCodeAt(i) + ((hash << 5) - hash);
-  }
-  return AVATAR_COLORS[Math.abs(hash) % AVATAR_COLORS.length];
-};
+import { RichCommentContent, stripMarkdown } from '../comments/RichCommentContent';
+import { RichTextEditor } from '../../components/RichTextEditor';
 
 const getPriorityBadge = (priority: TaskPriority) => {
   switch (priority) {
@@ -588,11 +564,7 @@ export const ProjectDetailsPage: React.FC = () => {
   };
 
   if (loading || !project) {
-    return (
-      <div className="flex h-64 items-center justify-center">
-        <div className="h-7 w-7 animate-spin rounded-full border-2 border-indigo-600 border-t-transparent" />
-      </div>
-    );
+    return <ProjectBoardSkeleton />;
   }
 
   const boardQ = boardSearch.trim().toLowerCase();
@@ -638,19 +610,15 @@ export const ProjectDetailsPage: React.FC = () => {
           </span>
 
           {stages.length > 0 && (
-            <select
+            <CustomSelect
               value={task.stageId || ''}
-              onClick={(e) => e.stopPropagation()}
-              onChange={(e) => handleStageChange(task.id, e.target.value, task.version)}
-              className="rounded border border-slate-200 bg-white px-1.5 py-0.5 text-[11px] font-medium text-slate-700 shadow-2xs focus:outline-hidden cursor-pointer max-w-[125px] truncate"
-            >
-              {!task.stageId && <option value="" disabled>Select stage</option>}
-              {stages.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.name}
-                </option>
-              ))}
-            </select>
+              options={stages.map((s) => ({ value: s.id, label: s.name }))}
+              onChange={(stageId) => handleStageChange(task.id, stageId, task.version)}
+              placeholder="Select stage"
+              align="right"
+              minMenuWidth={165}
+              triggerClassName="px-2 py-0.5 text-[11px] font-medium max-w-[125px] border-slate-200"
+            />
           )}
         </div>
 
@@ -667,15 +635,13 @@ export const ProjectDetailsPage: React.FC = () => {
           )}
 
           {task.assigneeId ? (
-            <div
+            <UserAvatar
+              name={task.assigneeName}
+              avatarUrl={task.assigneeAvatarUrl}
+              size="sm"
               title={`Assigned to ${task.assigneeName}`}
-              aria-label={`Assigned to ${task.assigneeName}`}
-              className={`flex h-6 w-6 items-center justify-center rounded-full text-[10px] font-bold shadow-2xs shrink-0 ${getAvatarColor(
-                task.assigneeName
-              )}`}
-            >
-              {getInitials(task.assigneeName)}
-            </div>
+              className="shadow-2xs"
+            />
           ) : (
             <div
               title="Unassigned"
@@ -727,8 +693,11 @@ export const ProjectDetailsPage: React.FC = () => {
               </button>
             </div>
             {project.description && (
-              <p className="mt-1 text-xs text-slate-500 truncate max-w-3xl" title={project.description}>
-                {project.description}
+              <p
+                className="mt-1 text-xs text-slate-500 truncate max-w-3xl"
+                title={stripMarkdown(project.description)}
+              >
+                {stripMarkdown(project.description)}
               </p>
             )}
           </div>
@@ -777,34 +746,37 @@ export const ProjectDetailsPage: React.FC = () => {
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
-              <select
+              <CustomSelect<TaskPriority | ''>
                 value={boardPriority}
-                onChange={(e) => setBoardPriority(e.target.value as TaskPriority | '')}
-                className="rounded-lg border border-slate-200 bg-slate-50/60 px-2.5 py-1.5 text-xs font-medium text-slate-700 focus:border-indigo-500 focus:bg-white focus:outline-hidden cursor-pointer"
-              >
-                <option value="">All Priorities</option>
-                <option value="URGENT">Urgent</option>
-                <option value="HIGH">High</option>
-                <option value="MEDIUM">Medium</option>
-                <option value="LOW">Low</option>
-              </select>
+                onChange={(val) => setBoardPriority(val)}
+                options={[
+                  { value: '', label: 'All Priorities' },
+                  { value: 'URGENT', label: 'Urgent', badgeClass: getPriorityBadge('URGENT') },
+                  { value: 'HIGH', label: 'High', badgeClass: getPriorityBadge('HIGH') },
+                  { value: 'MEDIUM', label: 'Medium', badgeClass: getPriorityBadge('MEDIUM') },
+                  { value: 'LOW', label: 'Low', badgeClass: getPriorityBadge('LOW') },
+                ]}
+                minMenuWidth={160}
+                triggerClassName="px-2.5 py-1.5 text-xs font-medium border-slate-200 bg-slate-50/60"
+              />
 
-              <select
+              <CustomSelect
                 value={boardAssignee}
-                onChange={(e) => setBoardAssignee(e.target.value)}
-                className="rounded-lg border border-slate-200 bg-slate-50/60 px-2.5 py-1.5 text-xs font-medium text-slate-700 focus:border-indigo-500 focus:bg-white focus:outline-hidden cursor-pointer"
-              >
-                <option value="">All Assignees</option>
-                {currentUser && <option value={currentUser.id}>Assigned to me ({currentUser.name})</option>}
-                <option value="UNASSIGNED">Unassigned</option>
-                {members
-                  .filter((m) => !currentUser || m.userId !== currentUser.id)
-                  .map((m) => (
-                    <option key={m.userId} value={m.userId}>
-                      {m.name}
-                    </option>
-                  ))}
-              </select>
+                onChange={(val) => setBoardAssignee(val)}
+                options={[
+                  { value: '', label: 'All Assignees' },
+                  ...(currentUser
+                    ? [{ value: currentUser.id, label: `Assigned to me (${currentUser.name})` }]
+                    : []),
+                  { value: 'UNASSIGNED', label: 'Unassigned' },
+                  ...members
+                    .filter((m) => !currentUser || m.userId !== currentUser.id)
+                    .map((m) => ({ value: m.userId, label: m.name })),
+                ]}
+                align="right"
+                minMenuWidth={210}
+                triggerClassName="px-2.5 py-1.5 text-xs font-medium max-w-[190px] border-slate-200 bg-slate-50/60"
+              />
 
               {hasBoardFilters && (
                 <button
@@ -1175,7 +1147,7 @@ export const ProjectDetailsPage: React.FC = () => {
       {/* Create Task Modal */}
       {isTaskModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 backdrop-blur-xs p-4">
-          <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl border border-slate-200">
+          <div className="w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-2xl bg-white p-6 shadow-xl border border-slate-200">
             <h3 className="text-lg font-bold text-slate-900">Create Task</h3>
             <form onSubmit={handleCreateTask} className="mt-4 space-y-4">
               <div>
@@ -1191,45 +1163,42 @@ export const ProjectDetailsPage: React.FC = () => {
               </div>
 
               <div>
-                <label className="block text-xs font-semibold uppercase text-slate-700">Description</label>
-                <textarea
-                  rows={3}
+                <label className="mb-1 block text-xs font-semibold uppercase text-slate-700">Description</label>
+                <RichTextEditor
+                  rows={4}
+                  maxLength={5000}
                   value={taskDesc}
-                  onChange={(e) => setTaskDesc(e.target.value)}
+                  onChange={setTaskDesc}
                   placeholder="Task details and acceptance criteria"
-                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-hidden"
+                  members={members}
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-semibold uppercase text-slate-700">Stage</label>
-                <select
+                <label className="mb-1 block text-xs font-semibold uppercase text-slate-700">Stage</label>
+                <CustomSelect
                   value={taskStageId}
-                  onChange={(e) => setTaskStageId(e.target.value)}
-                  required
-                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 shadow-2xs focus:border-indigo-500 focus:outline-hidden cursor-pointer"
-                >
-                  {stages.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.name}
-                    </option>
-                  ))}
-                </select>
+                  options={stages.map((s) => ({ value: s.id, label: s.name }))}
+                  onChange={(val) => setTaskStageId(val)}
+                  placeholder="Select stage"
+                  triggerClassName="w-full px-3 py-2 text-sm font-medium"
+                />
               </div>
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-semibold uppercase text-slate-700">Priority</label>
-                  <select
+                  <label className="mb-1 block text-xs font-semibold uppercase text-slate-700">Priority</label>
+                  <CustomSelect<TaskPriority>
                     value={taskPriority}
-                    onChange={(e) => setTaskPriority(e.target.value as TaskPriority)}
-                    className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 shadow-2xs focus:border-indigo-500 focus:outline-hidden cursor-pointer"
-                  >
-                    <option value="LOW">Low</option>
-                    <option value="MEDIUM">Medium</option>
-                    <option value="HIGH">High</option>
-                    <option value="URGENT">Urgent</option>
-                  </select>
+                    onChange={(val) => setTaskPriority(val)}
+                    options={[
+                      { value: 'LOW', label: 'Low', badgeClass: getPriorityBadge('LOW') },
+                      { value: 'MEDIUM', label: 'Medium', badgeClass: getPriorityBadge('MEDIUM') },
+                      { value: 'HIGH', label: 'High', badgeClass: getPriorityBadge('HIGH') },
+                      { value: 'URGENT', label: 'Urgent', badgeClass: getPriorityBadge('URGENT') },
+                    ]}
+                    triggerClassName="w-full px-3 py-2 text-sm font-medium"
+                  />
                 </div>
 
                 <div>
@@ -1244,9 +1213,9 @@ export const ProjectDetailsPage: React.FC = () => {
               </div>
 
               <div>
-                <div className="flex items-center justify-between">
+                <div className="mb-1 flex items-center justify-between">
                   <label className="block text-xs font-semibold uppercase text-slate-700">Assignee</label>
-                  {currentUser && (
+                  {currentUser && taskAssignee !== currentUser.id && (
                     <button
                       type="button"
                       onClick={() => setTaskAssignee(currentUser.id)}
@@ -1257,25 +1226,13 @@ export const ProjectDetailsPage: React.FC = () => {
                     </button>
                   )}
                 </div>
-                <select
-                  value={taskAssignee}
-                  onChange={(e) => setTaskAssignee(e.target.value)}
-                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 shadow-2xs focus:border-indigo-500 focus:outline-hidden cursor-pointer"
-                >
-                  <option value="">Unassigned</option>
-                  {currentUser && (
-                    <option value={currentUser.id}>
-                      Assign to me ({currentUser.name})
-                    </option>
-                  )}
-                  {members
-                    .filter((m) => !currentUser || m.userId !== currentUser.id)
-                    .map((m) => (
-                      <option key={m.userId} value={m.userId}>
-                        {m.name} ({m.email})
-                      </option>
-                    ))}
-                </select>
+                <AssigneeDropdown
+                  value={taskAssignee || null}
+                  members={members}
+                  currentUser={currentUser}
+                  onChange={(nextId) => setTaskAssignee(nextId || '')}
+                  dropUp
+                />
               </div>
 
               <div className="flex items-center justify-end gap-3 pt-3">
@@ -1305,7 +1262,7 @@ export const ProjectDetailsPage: React.FC = () => {
           onClick={closeTaskDetails}
         >
           <div
-            className="w-full max-w-3xl rounded-2xl bg-white shadow-2xl border border-slate-200 max-h-[90vh] flex flex-col overflow-hidden"
+            className="w-full max-w-4xl rounded-2xl bg-white shadow-2xl border border-slate-200 max-h-[90vh] flex flex-col overflow-hidden"
             onClick={(e) => e.stopPropagation()}
           >
             {/* Modal Top Bar */}
@@ -1435,17 +1392,16 @@ export const ProjectDetailsPage: React.FC = () => {
 
                   {isEditingDesc ? (
                     <div className="space-y-2">
-                      <textarea
+                      <RichTextEditor
                         rows={5}
+                        maxLength={5000}
                         autoFocus
                         value={editDesc}
-                        onChange={(e) => setEditDesc(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Escape') handleCancelDesc();
-                        }}
+                        onChange={setEditDesc}
+                        onEscape={handleCancelDesc}
                         placeholder="Add a more detailed description..."
                         disabled={isSavingDetails}
-                        className="w-full rounded-xl border-2 border-indigo-500 bg-white p-3.5 text-sm text-slate-800 shadow-xs focus:outline-hidden leading-relaxed"
+                        members={members}
                       />
                       <div className="flex items-center gap-2">
                         <button
@@ -1473,11 +1429,11 @@ export const ProjectDetailsPage: React.FC = () => {
                         setEditDesc(selectedTask.description || '');
                         setIsEditingDesc(true);
                       }}
-                      className="group cursor-pointer rounded-xl bg-slate-50 p-4 text-sm text-slate-700 whitespace-pre-wrap border border-slate-200/80 hover:border-indigo-400 hover:bg-slate-100/50 transition-all min-h-[90px]"
+                      className="group cursor-pointer rounded-xl bg-slate-50 p-4 text-sm text-slate-700 border border-slate-200/80 hover:border-indigo-400 hover:bg-slate-100/50 transition-all min-h-[90px]"
                       title="Click to edit description"
                     >
                       {selectedTask.description ? (
-                        <p className="leading-relaxed">{selectedTask.description}</p>
+                        <RichCommentContent content={selectedTask.description} members={members} />
                       ) : (
                         <p className="text-slate-400 italic">Add a description...</p>
                       )}
@@ -1501,13 +1457,7 @@ export const ProjectDetailsPage: React.FC = () => {
                           key={c.id}
                           className="group relative flex items-start gap-3 rounded-xl bg-slate-50 p-3.5 border border-slate-100 hover:border-slate-200 transition-colors"
                         >
-                          <div
-                            className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[11px] font-bold ${getAvatarColor(
-                              c.authorName
-                            )}`}
-                          >
-                            {getInitials(c.authorName)}
-                          </div>
+                          <UserAvatar name={c.authorName} avatarUrl={c.authorAvatarUrl} size="md" />
                           <div className="flex-1 space-y-1.5 min-w-0">
                             <div className="flex items-center justify-between text-xs">
                               <span className="font-semibold text-slate-900">{c.authorName}</span>
@@ -1557,19 +1507,13 @@ export const ProjectDetailsPage: React.FC = () => {
                 {/* Dynamic Stage */}
                 <div className="space-y-1.5">
                   <label className="text-xs font-semibold text-slate-600">Stage</label>
-                  <select
+                  <CustomSelect
                     value={selectedTask.stageId || ''}
-                    onChange={(e) => handleStageChange(selectedTask.id, e.target.value, selectedTask.version)}
+                    options={stages.map((s) => ({ value: s.id, label: s.name }))}
+                    onChange={(stageId) => handleStageChange(selectedTask.id, stageId, selectedTask.version)}
                     disabled={stages.length === 0}
-                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800 shadow-2xs focus:border-indigo-500 focus:outline-hidden cursor-pointer"
-                  >
-                    {!selectedTask.stageId && <option value="" disabled>Unstaged ({selectedTask.status})</option>}
-                    {stages.map((s) => (
-                      <option key={s.id} value={s.id}>
-                        {s.name}
-                      </option>
-                    ))}
-                  </select>
+                    placeholder={`Unstaged (${selectedTask.status})`}
+                  />
                 </div>
 
                 {/* Assignee */}
@@ -1588,65 +1532,26 @@ export const ProjectDetailsPage: React.FC = () => {
                     )}
                   </div>
 
-                  <div className="flex items-center gap-2.5 rounded-lg border border-slate-200 bg-white p-2">
-                    {selectedTask.assigneeId ? (
-                      <>
-                        <div
-                          className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-bold ${getAvatarColor(
-                            selectedTask.assigneeName
-                          )}`}
-                        >
-                          {getInitials(selectedTask.assigneeName)}
-                        </div>
-                        <div className="min-w-0 flex-1">
-                          <p className="text-xs font-semibold text-slate-900 truncate">{selectedTask.assigneeName}</p>
-                          {selectedTask.assigneeEmail && (
-                            <p className="text-[10px] text-slate-400 truncate">{selectedTask.assigneeEmail}</p>
-                          )}
-                        </div>
-                      </>
-                    ) : (
-                      <>
-                        <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-dashed border-slate-300 bg-slate-50 text-slate-400">
-                          <UserPlus className="h-3.5 w-3.5" />
-                        </div>
-                        <span className="text-xs font-medium text-slate-500">Unassigned</span>
-                      </>
-                    )}
-                  </div>
-
-                  <select
-                    value={selectedTask.assigneeId || ''}
-                    onChange={(e) => handleAssigneeChange(selectedTask.id, e.target.value || null, selectedTask.version)}
-                    className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-800 shadow-2xs focus:border-indigo-500 focus:outline-hidden cursor-pointer"
-                  >
-                    <option value="">Unassigned</option>
-                    {currentUser && (
-                      <option value={currentUser.id}>
-                        Assign to me ({currentUser.name})
-                      </option>
-                    )}
-                    {members
-                      .filter((m) => !currentUser || m.userId !== currentUser.id)
-                      .map((m) => (
-                        <option key={m.userId} value={m.userId}>
-                          {m.name} ({m.email})
-                        </option>
-                      ))}
-                  </select>
+                  <AssigneeDropdown
+                    value={selectedTask.assigneeId || null}
+                    members={members}
+                    currentUser={currentUser}
+                    selectedName={selectedTask.assigneeName}
+                    selectedEmail={selectedTask.assigneeEmail}
+                    selectedAvatarUrl={selectedTask.assigneeAvatarUrl}
+                    onChange={(nextId) => handleAssigneeChange(selectedTask.id, nextId, selectedTask.version)}
+                  />
                 </div>
 
                 {/* Reporter */}
                 <div className="space-y-1.5">
                   <label className="text-xs font-semibold text-slate-600">Reporter</label>
-                  <div className="flex items-center gap-2.5 rounded-lg border border-slate-200 bg-white p-2">
-                    <div
-                      className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-bold ${getAvatarColor(
-                        selectedTask.createdByName
-                      )}`}
-                    >
-                      {getInitials(selectedTask.createdByName)}
-                    </div>
+                  <div className="flex items-center gap-2.5 rounded-xl border border-slate-200 bg-white p-2.5">
+                    <UserAvatar
+                      name={selectedTask.createdByName}
+                      avatarUrl={selectedTask.createdByAvatarUrl}
+                      size="md"
+                    />
                     <div className="min-w-0 flex-1">
                       <p className="text-xs font-semibold text-slate-900 truncate">{selectedTask.createdByName}</p>
                       <p className="text-[10px] text-slate-400">Creator</p>
@@ -1657,16 +1562,17 @@ export const ProjectDetailsPage: React.FC = () => {
                 {/* Priority */}
                 <div className="space-y-1.5">
                   <label className="text-xs font-semibold text-slate-600">Priority</label>
-                  <select
+                  <CustomSelect<TaskPriority>
+                    dropUp
                     value={selectedTask.priority}
-                    onChange={(e) => handlePriorityChange(selectedTask, e.target.value as TaskPriority)}
-                    className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-800 shadow-2xs focus:border-indigo-500 focus:outline-hidden cursor-pointer"
-                  >
-                    <option value="LOW">Low</option>
-                    <option value="MEDIUM">Medium</option>
-                    <option value="HIGH">High</option>
-                    <option value="URGENT">Urgent</option>
-                  </select>
+                    options={[
+                      { value: 'LOW', label: 'Low', badgeClass: getPriorityBadge('LOW') },
+                      { value: 'MEDIUM', label: 'Medium', badgeClass: getPriorityBadge('MEDIUM') },
+                      { value: 'HIGH', label: 'High', badgeClass: getPriorityBadge('HIGH') },
+                      { value: 'URGENT', label: 'Urgent', badgeClass: getPriorityBadge('URGENT') },
+                    ]}
+                    onChange={(p) => handlePriorityChange(selectedTask, p)}
+                  />
                 </div>
 
                 {/* Due Date */}

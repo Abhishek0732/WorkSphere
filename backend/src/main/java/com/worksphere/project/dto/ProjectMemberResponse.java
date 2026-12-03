@@ -10,6 +10,7 @@ public record ProjectMemberResponse(
         UUID userId,
         String userName,
         String userEmail,
+        String avatarUrl,
         ProjectMemberRole role,
         Instant joinedAt
 ) {

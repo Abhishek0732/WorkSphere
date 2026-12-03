@@ -1,7 +1,9 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { authApi, taskApi, workspaceApi } from '../../api/endpoints';
+import { UserAvatar } from '../../components/UserAvatar';
+import { ProfileSkeleton } from '../../components/Skeletons';
 import {
   User as UserIcon,
   Mail,
@@ -14,19 +16,53 @@ import {
   Building2,
   CheckSquare2,
   ArrowRight,
+  Camera,
+  Trash2,
 } from 'lucide-react';
 
-const getInitials = (name: string) => {
-  const parts = name.trim().split(/\s+/);
-  if (parts.length === 1) return parts[0].substring(0, 2).toUpperCase();
-  return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+const compressAvatarImage = (file: File): Promise<string> => {
+  return new Promise((resolve, reject) => {
+    if (!file.type.startsWith('image/')) {
+      reject(new Error('Please select a valid image file (PNG, JPEG, WebP, or GIF).'));
+      return;
+    }
+
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Failed to read selected image file.'));
+    reader.onload = (e) => {
+      const img = new Image();
+      img.onerror = () => reject(new Error('Could not decode image file.'));
+      img.onload = () => {
+        const SIZE = 256;
+        const canvas = document.createElement('canvas');
+        canvas.width = SIZE;
+        canvas.height = SIZE;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          reject(new Error('Browser canvas unavailable.'));
+          return;
+        }
+
+        // Center-crop square thumbnail so avatars never look stretched
+        const minSide = Math.min(img.width, img.height);
+        const sx = (img.width - minSide) / 2;
+        const sy = (img.height - minSide) / 2;
+        ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, SIZE, SIZE);
+        resolve(canvas.toDataURL('image/jpeg', 0.85));
+      };
+      img.src = e.target?.result as string;
+    };
+    reader.readAsDataURL(file);
+  });
 };
 
 export const ProfilePage: React.FC = () => {
   const { user, refreshUser } = useAuth();
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   const [name, setName] = useState(user?.name || '');
   const [savingProfile, setSavingProfile] = useState(false);
+  const [savingAvatar, setSavingAvatar] = useState(false);
   const [profileMsg, setProfileMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   const [currentPassword, setCurrentPassword] = useState('');
@@ -56,12 +92,53 @@ export const ProfilePage: React.FC = () => {
   }, [user?.name]);
 
   if (!user) {
-    return (
-      <div className="flex h-64 items-center justify-center">
-        <div className="h-7 w-7 animate-spin rounded-full border-2 border-indigo-600 border-t-transparent" />
-      </div>
-    );
+    return <ProfileSkeleton />;
   }
+
+  const handleAvatarSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    setSavingAvatar(true);
+    setProfileMsg(null);
+    try {
+      const dataUrl = await compressAvatarImage(file);
+      await authApi.updateProfile({
+        name: name.trim().length >= 2 ? name.trim() : user.name,
+        avatarUrl: dataUrl,
+      });
+      await refreshUser();
+      setProfileMsg({ type: 'success', text: 'Profile photo updated.' });
+    } catch (err: unknown) {
+      setProfileMsg({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Failed to upload profile photo',
+      });
+    } finally {
+      setSavingAvatar(false);
+    }
+  };
+
+  const handleRemoveAvatar = async () => {
+    setSavingAvatar(true);
+    setProfileMsg(null);
+    try {
+      await authApi.updateProfile({
+        name: name.trim().length >= 2 ? name.trim() : user.name,
+        removeAvatar: true,
+      });
+      await refreshUser();
+      setProfileMsg({ type: 'success', text: 'Profile photo removed.' });
+    } catch (err: unknown) {
+      setProfileMsg({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Failed to remove profile photo',
+      });
+    } finally {
+      setSavingAvatar(false);
+    }
+  };
 
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -122,7 +199,7 @@ export const ProfilePage: React.FC = () => {
       <div>
         <h1 className="text-2xl font-bold tracking-tight text-slate-900">My Profile</h1>
         <p className="mt-1 text-sm text-slate-500">
-          View your account details, update your display name, and manage your password.
+          View your account details, upload a profile photo, and manage your password.
         </p>
       </div>
 
@@ -130,9 +207,27 @@ export const ProfilePage: React.FC = () => {
       <div className="rounded-2xl bg-white p-6 shadow-xs border border-slate-200">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="flex items-center gap-4">
-            <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-2xl bg-indigo-600 text-xl font-bold text-white shadow-xs">
-              {getInitials(user.name)}
+            <div className="relative group shrink-0">
+              <UserAvatar name={user.name} avatarUrl={user.avatarUrl} size="xl" className="shadow-xs" />
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                disabled={savingAvatar}
+                title="Upload profile photo"
+                aria-label="Upload profile photo"
+                className="absolute inset-0 flex items-center justify-center rounded-2xl bg-slate-900/55 text-white opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer disabled:opacity-50"
+              >
+                <Camera className="h-5 w-5" />
+              </button>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/png,image/jpeg,image/webp,image/gif"
+                onChange={handleAvatarSelected}
+                className="hidden"
+              />
             </div>
+
             <div className="min-w-0">
               <div className="flex items-center gap-2.5 flex-wrap">
                 <h2 className="text-xl font-bold text-slate-900 truncate">{user.name}</h2>
@@ -148,14 +243,36 @@ export const ProfilePage: React.FC = () => {
                 <Mail className="h-3.5 w-3.5 text-slate-400 shrink-0" />
                 <span>{user.email}</span>
               </p>
-              {user.createdAt && (
-                <p className="mt-1 flex items-center gap-1.5 text-xs text-slate-400">
-                  <Calendar className="h-3.5 w-3.5 shrink-0" />
-                  <span>
-                    Joined {new Date(user.createdAt).toLocaleDateString([], { year: 'numeric', month: 'long', day: 'numeric' })}
+              <div className="mt-2 flex flex-wrap items-center gap-3 text-xs">
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  disabled={savingAvatar}
+                  className="inline-flex items-center gap-1.5 font-semibold text-indigo-600 hover:text-indigo-700 cursor-pointer disabled:opacity-50"
+                >
+                  <Camera className="h-3.5 w-3.5" />
+                  <span>{savingAvatar ? 'Uploading...' : user.avatarUrl ? 'Change photo' : 'Upload photo'}</span>
+                </button>
+                {user.avatarUrl && (
+                  <button
+                    type="button"
+                    onClick={handleRemoveAvatar}
+                    disabled={savingAvatar}
+                    className="inline-flex items-center gap-1 font-semibold text-rose-600 hover:text-rose-700 cursor-pointer disabled:opacity-50"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    <span>Remove</span>
+                  </button>
+                )}
+                {user.createdAt && (
+                  <span className="inline-flex items-center gap-1 text-slate-400">
+                    <Calendar className="h-3.5 w-3.5 shrink-0" />
+                    <span>
+                      Joined {new Date(user.createdAt).toLocaleDateString([], { year: 'numeric', month: 'long', day: 'numeric' })}
+                    </span>
                   </span>
-                </p>
-              )}
+                )}
+              </div>
             </div>
           </div>
 

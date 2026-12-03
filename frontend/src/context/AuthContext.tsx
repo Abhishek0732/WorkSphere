@@ -97,6 +97,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         email: me.email,
         role: me.role,
         status: me.status,
+        avatarUrl: me.avatarUrl,
         createdAt: me.createdAt,
       };
       sessionStorage.setItem('worksphere_user', JSON.stringify(updatedUser));

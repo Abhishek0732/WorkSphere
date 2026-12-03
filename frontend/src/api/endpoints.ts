@@ -30,7 +30,7 @@ export const authApi = {
 
   me: () => apiFetch<User>('/auth/me'),
 
-  updateProfile: (body: { name: string }) =>
+  updateProfile: (body: { name: string; avatarUrl?: string; removeAvatar?: boolean }) =>
     apiFetch<User>('/auth/me', { method: 'PUT', body: JSON.stringify(body) }),
 
   changePassword: (body: { currentPassword: string; newPassword: string }) =>
@@ -88,13 +88,15 @@ export const projectApi = {
     workspaceId: string,
     page = 0,
     size = 50,
-    filters?: { status?: ProjectStatus; q?: string }
+    filters?: { status?: ProjectStatus; q?: string; managerId?: string; sort?: string }
   ) => {
     const params = new URLSearchParams();
     params.append('page', String(page));
     params.append('size', String(size));
     if (filters?.status) params.append('status', filters.status);
     if (filters?.q) params.append('q', filters.q);
+    if (filters?.managerId) params.append('managerId', filters.managerId);
+    if (filters?.sort) params.append('sort', filters.sort);
     return apiFetch<PagedResponse<Project>>(`/workspaces/${workspaceId}/projects?${params.toString()}`);
   },
 

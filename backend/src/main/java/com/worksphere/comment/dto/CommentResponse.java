@@ -8,6 +8,7 @@ public record CommentResponse(
         UUID taskId,
         UUID authorId,
         String authorName,
+        String authorAvatarUrl,
         String content,
         Instant createdAt,
         Instant updatedAt

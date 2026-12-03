@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { workspaceApi } from '../../api/endpoints';
+import { InvitationsSkeleton } from '../../components/Skeletons';
 import type { Invitation } from '../../types';
 import { Mail, Check, X, Building2 } from 'lucide-react';
 
@@ -44,11 +45,7 @@ export const InvitationsPage: React.FC = () => {
   };
 
   if (loading) {
-    return (
-      <div className="flex h-64 items-center justify-center">
-        <div className="h-7 w-7 animate-spin rounded-full border-2 border-indigo-600 border-t-transparent" />
-      </div>
-    );
+    return <InvitationsSkeleton />;
   }
 
   return (

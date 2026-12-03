@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import {
   Bold,
   Italic,
@@ -15,7 +15,7 @@ import {
 } from 'lucide-react';
 import type { User, WorkspaceMember } from '../../types';
 import { RichCommentContent } from './RichCommentContent';
-import { getAvatarColor, getInitials } from '../projects/ProjectDetailsPage';
+import { UserAvatar } from '../../components/UserAvatar';
 
 interface RichCommentEditorProps {
   members: WorkspaceMember[];
@@ -81,9 +81,11 @@ export const RichCommentEditor: React.FC<RichCommentEditorProps> = ({
   const [showMentions, setShowMentions] = useState(false);
   const [mentionQuery, setMentionQuery] = useState('');
   const [mentionStartIndex, setMentionStartIndex] = useState<number | null>(null);
+  const [activeMentionIndex, setActiveMentionIndex] = useState(0);
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const mentionMenuRef = useRef<HTMLDivElement>(null);
 
   // Filter members by query
   const matchingMembers = members.filter(
@@ -91,6 +93,16 @@ export const RichCommentEditor: React.FC<RichCommentEditorProps> = ({
       m.name.toLowerCase().includes(mentionQuery.toLowerCase()) ||
       m.email.toLowerCase().includes(mentionQuery.toLowerCase())
   );
+
+  useEffect(() => {
+    setActiveMentionIndex(0);
+  }, [mentionQuery, showMentions]);
+
+  useEffect(() => {
+    if (showMentions && mentionMenuRef.current) {
+      mentionMenuRef.current.scrollIntoView({ block: 'nearest' });
+    }
+  }, [showMentions, matchingMembers.length]);
 
   // Insert markdown tag at cursor
   const insertFormatting = (prefix: string, suffix = '', defaultText = 'text') => {
@@ -213,6 +225,7 @@ export const RichCommentEditor: React.FC<RichCommentEditorProps> = ({
     setContent(newContent);
     setShowMentions(false);
     setMentionStartIndex(null);
+    setActiveMentionIndex(0);
 
     setTimeout(() => {
       if (textarea) {
@@ -221,6 +234,30 @@ export const RichCommentEditor: React.FC<RichCommentEditorProps> = ({
         textarea.setSelectionRange(nextPos, nextPos);
       }
     }, 0);
+  };
+
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (!showMentions) return;
+
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      setShowMentions(false);
+      return;
+    }
+
+    if (matchingMembers.length === 0) return;
+
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      setActiveMentionIndex((prev) => (prev + 1) % matchingMembers.length);
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      setActiveMentionIndex((prev) => (prev - 1 + matchingMembers.length) % matchingMembers.length);
+    } else if (e.key === 'Enter' || e.key === 'Tab') {
+      e.preventDefault();
+      selectMention(matchingMembers[activeMentionIndex] || matchingMembers[0]);
+    }
   };
 
   // Submit comment
@@ -246,13 +283,7 @@ export const RichCommentEditor: React.FC<RichCommentEditorProps> = ({
         onClick={() => setIsExpanded(true)}
         className="flex items-center gap-3 rounded-xl border border-slate-200 bg-white p-3 shadow-2xs hover:border-indigo-400 hover:shadow-xs transition-all cursor-pointer group"
       >
-        <div
-          className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-bold ${getAvatarColor(
-            currentUser?.name
-          )}`}
-        >
-          {getInitials(currentUser?.name)}
-        </div>
+        <UserAvatar name={currentUser?.name} avatarUrl={currentUser?.avatarUrl} size="md" />
         <span className="text-xs text-slate-400 group-hover:text-slate-600 transition-colors">
           {placeholder}
         </span>
@@ -371,10 +402,24 @@ export const RichCommentEditor: React.FC<RichCommentEditorProps> = ({
             <button
               type="button"
               onClick={() => {
-                insertFormatting('@', '', '');
+                const textarea = textareaRef.current;
+                const pos = textarea ? textarea.selectionStart : content.length;
+                const before = content.substring(0, pos);
+                const after = content.substring(pos);
+                const prefix = before.length > 0 && !before.endsWith(' ') && !before.endsWith('\n') ? ' @' : '@';
+                const newAtIdx = before.length + (prefix === ' @' ? 1 : 0);
+                setContent(`${before}${prefix}${after}`);
                 setMentionQuery('');
-                setMentionStartIndex(content.length);
+                setMentionStartIndex(newAtIdx);
+                setActiveMentionIndex(0);
                 setShowMentions(true);
+                setTimeout(() => {
+                  if (textarea) {
+                    textarea.focus();
+                    const nextPos = before.length + prefix.length;
+                    textarea.setSelectionRange(nextPos, nextPos);
+                  }
+                }, 0);
               }}
               className="flex items-center gap-1 rounded-md px-2 py-1 text-xs font-semibold text-slate-700 hover:bg-indigo-50 hover:text-indigo-600 transition-colors cursor-pointer"
               title="Mention a team member (@name)"
@@ -397,39 +442,56 @@ export const RichCommentEditor: React.FC<RichCommentEditorProps> = ({
             rows={4}
             value={content}
             onChange={handleChange}
+            onKeyDown={handleKeyDown}
             onPaste={handlePaste}
             placeholder="Write your comment... Type @ to mention someone, or press Ctrl+V to paste an image screenshot directly."
             className="w-full resize-y rounded-lg border-0 bg-transparent p-1 text-xs text-slate-900 focus:outline-hidden leading-relaxed min-h-[90px]"
           />
 
-          {/* Jira-style Floating Mention Autocomplete Popup */}
-          {showMentions && matchingMembers.length > 0 && (
-            <div className="absolute left-4 bottom-14 z-20 w-64 max-h-48 overflow-y-auto rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl">
-              <p className="px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                Mention member
-              </p>
-              <div className="space-y-0.5">
-                {matchingMembers.map((member) => (
-                  <button
-                    key={member.userId}
-                    type="button"
-                    onClick={() => selectMention(member)}
-                    className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs hover:bg-indigo-50 transition-colors cursor-pointer"
-                  >
-                    <div
-                      className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[9px] font-bold ${getAvatarColor(
-                        member.name
-                      )}`}
-                    >
-                      {getInitials(member.name)}
-                    </div>
-                    <div className="min-w-0 flex-1 truncate">
-                      <p className="font-semibold text-slate-800 truncate">{member.name}</p>
-                      <p className="text-[10px] text-slate-400 truncate">{member.email}</p>
-                    </div>
-                  </button>
-                ))}
+          {/* Jira-style Mention Autocomplete Panel (below textarea so typed text stays visible) */}
+          {showMentions && members.length > 0 && (
+            <div
+              ref={mentionMenuRef}
+              className="rounded-xl border border-indigo-200 bg-slate-50/90 p-1.5 shadow-sm"
+            >
+              <div className="flex items-center justify-between px-2 py-1">
+                <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                  {mentionQuery ? `Mention "@${mentionQuery}"` : 'Mention member'}
+                </p>
+                <span className="text-[10px] text-slate-400">
+                  ↑↓ navigate · Enter select · Esc close
+                </span>
               </div>
+              {matchingMembers.length > 0 ? (
+                <div className="max-h-40 overflow-y-auto space-y-0.5">
+                  {matchingMembers.map((member, idx) => (
+                    <button
+                      key={member.userId}
+                      type="button"
+                      onMouseDown={(e) => {
+                        e.preventDefault();
+                        selectMention(member);
+                      }}
+                      onMouseEnter={() => setActiveMentionIndex(idx)}
+                      className={`flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition-colors cursor-pointer ${
+                        idx === activeMentionIndex
+                          ? 'bg-indigo-50 text-indigo-900 ring-1 ring-indigo-200'
+                          : 'hover:bg-white'
+                      }`}
+                    >
+                      <UserAvatar name={member.name} avatarUrl={member.avatarUrl} size="xs" />
+                      <div className="min-w-0 flex-1 truncate">
+                        <p className="font-semibold text-slate-800 truncate">{member.name}</p>
+                        <p className="text-[10px] text-slate-400 truncate">{member.email}</p>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                <p className="px-2 py-1.5 text-xs text-slate-400 italic">
+                  No workspace members matching &ldquo;@{mentionQuery}&rdquo;
+                </p>
+              )}
             </div>
           )}
         </div>

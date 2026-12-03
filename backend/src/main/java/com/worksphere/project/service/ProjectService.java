@@ -31,7 +31,9 @@ import java.util.Set;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -101,11 +103,29 @@ public class ProjectService {
     public PagedResponse<ProjectResponse> listWorkspaceProjects(UUID workspaceId,
                                                                 ProjectStatus status,
                                                                 String search,
+                                                                UUID managerId,
                                                                 UUID currentUserId,
                                                                 Pageable pageable) {
         workspaceAccessService.requireMembership(workspaceId, currentUserId);
         String normalizedSearch = (search != null && !search.isBlank()) ? search.trim() : null;
-        Page<Project> projectPage = projectRepository.findAllActiveByWorkspaceId(workspaceId, status, normalizedSearch, pageable);
+
+        Sort.Order leadOrder = pageable.getSort().getOrderFor("lead");
+        if (leadOrder == null) {
+            leadOrder = pageable.getSort().getOrderFor("managerName");
+        }
+
+        Page<Project> projectPage;
+        if (leadOrder != null) {
+            Pageable unsorted = PageRequest.of(pageable.getPageNumber(), pageable.getPageSize());
+            projectPage = leadOrder.isAscending()
+                    ? projectRepository.findAllActiveByWorkspaceIdOrderByLeadAsc(
+                            workspaceId, status, normalizedSearch, managerId, unsorted)
+                    : projectRepository.findAllActiveByWorkspaceIdOrderByLeadDesc(
+                            workspaceId, status, normalizedSearch, managerId, unsorted);
+        } else {
+            projectPage = projectRepository.findAllActiveByWorkspaceId(
+                    workspaceId, status, normalizedSearch, managerId, pageable);
+        }
 
         List<UUID> projectIds = projectPage.getContent().stream().map(Project::getId).toList();
         Map<UUID, User> managerMap = new HashMap<>();

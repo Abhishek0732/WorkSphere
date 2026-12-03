@@ -7,6 +7,7 @@ export interface User {
   email: string;
   role: Role;
   status: UserStatus;
+  avatarUrl?: string;
   createdAt: string;
 }
 
@@ -39,6 +40,7 @@ export interface Workspace {
   description?: string;
   ownerId: string;
   ownerName: string;
+  ownerAvatarUrl?: string;
   currentUserRole?: Role;
   createdAt: string;
   updatedAt?: string;
@@ -49,6 +51,7 @@ export interface WorkspaceMember {
   userId: string;
   name: string;
   email: string;
+  avatarUrl?: string;
   role: Role;
   joinedAt: string;
 }
@@ -83,6 +86,7 @@ export interface Project {
   endDate?: string;
   managerId?: string;
   managerName?: string;
+  managerAvatarUrl?: string;
   createdAt: string;
   updatedAt?: string;
 }
@@ -93,6 +97,7 @@ export interface ProjectMember {
   userId: string;
   userName: string;
   userEmail: string;
+  avatarUrl?: string;
   role: ProjectMemberRole;
   joinedAt: string;
 }
@@ -124,8 +129,10 @@ export interface Task {
   assigneeId?: string;
   assigneeName?: string;
   assigneeEmail?: string;
+  assigneeAvatarUrl?: string;
   createdById: string;
   createdByName: string;
+  createdByAvatarUrl?: string;
   version: number;
   createdAt: string;
   updatedAt?: string;
@@ -136,6 +143,7 @@ export interface Comment {
   taskId: string;
   authorId: string;
   authorName: string;
+  authorAvatarUrl?: string;
   content: string;
   createdAt: string;
   updatedAt?: string;

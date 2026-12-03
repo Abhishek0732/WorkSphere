@@ -1,23 +1,43 @@
 import React, { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { workspaceApi, projectApi } from '../../api/endpoints';
-import { PaginationControls } from '../../components/PaginationControls';
+import { InlinePagination } from '../../components/PaginationControls';
+import { ProjectsPageSkeleton } from '../../components/Skeletons';
+import { CustomSelect } from '../../components/TaskDetailControls';
+import { UserAvatar } from '../../components/UserAvatar';
+import { ProjectStatusBadge } from '../../components/ProjectStatusBadge';
+import { stripMarkdown } from '../comments/RichCommentContent';
 import { EditProjectModal } from './EditProjectModal';
 import type { Project, ProjectStatus, Workspace } from '../../types';
-import { FolderKanban, ArrowRight, Building2, Pencil, Search, X } from 'lucide-react';
+import {
+  FolderKanban,
+  Building2,
+  Pencil,
+  Trash2,
+  Search,
+  X,
+  ArrowUpDown,
+  ArrowUp,
+  ArrowDown,
+  ChevronRight,
+} from 'lucide-react';
 
-const PAGE_SIZE = 9;
+const PAGE_SIZE = 12;
+type ProjectSortKey = 'name' | 'workspace' | 'status' | 'lead' | 'createdAt';
 
 export const ProjectsPage: React.FC = () => {
+  const navigate = useNavigate();
   const [projects, setProjects] = useState<{ project: Project; workspaceName: string }[]>([]);
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [editingProject, setEditingProject] = useState<Project | null>(null);
 
-  // Search & Filter State
+  // Search, Filter & Sort State
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedWorkspaceId, setSelectedWorkspaceId] = useState('');
   const [selectedStatus, setSelectedStatus] = useState<ProjectStatus | ''>('');
   const [selectedLead, setSelectedLead] = useState('');
+  const [sortBy, setSortBy] = useState<ProjectSortKey>('createdAt');
+  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
 
   const [page, setPage] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -71,11 +91,7 @@ export const ProjectsPage: React.FC = () => {
   }, []);
 
   if (loading) {
-    return (
-      <div className="flex h-64 items-center justify-center">
-        <div className="h-7 w-7 animate-spin rounded-full border-2 border-indigo-600 border-t-transparent" />
-      </div>
-    );
+    return <ProjectsPageSkeleton />;
   }
 
   const uniqueLeads = Array.from(
@@ -104,10 +120,49 @@ export const ProjectsPage: React.FC = () => {
     setPage(0);
   };
 
-  const totalElements = filteredProjects.length;
+  const handleDeleteProject = async (project: Project) => {
+    if (!confirm(`Are you sure you want to delete project "${project.name}"?`)) return;
+    try {
+      await projectApi.delete(project.id);
+      setProjects((prev) => prev.filter((item) => item.project.id !== project.id));
+    } catch (err: unknown) {
+      alert(err instanceof Error ? err.message : 'Failed to delete project');
+    }
+  };
+
+  const handleSort = (key: ProjectSortKey) => {
+    if (sortBy === key) {
+      setSortDir((prev) => (prev === 'asc' ? 'desc' : 'asc'));
+    } else {
+      setSortBy(key);
+      setSortDir(key === 'createdAt' ? 'desc' : 'asc');
+    }
+    setPage(0);
+  };
+
+  const renderSortIcon = (key: ProjectSortKey) => {
+    if (sortBy !== key) return <ArrowUpDown className="h-3 w-3 text-slate-300" />;
+    return sortDir === 'asc' ? (
+      <ArrowUp className="h-3 w-3 text-indigo-600" />
+    ) : (
+      <ArrowDown className="h-3 w-3 text-indigo-600" />
+    );
+  };
+
+  const sortedProjects = [...filteredProjects].sort((a, b) => {
+    let cmp = 0;
+    if (sortBy === 'name') cmp = a.project.name.localeCompare(b.project.name);
+    else if (sortBy === 'workspace') cmp = a.workspaceName.localeCompare(b.workspaceName);
+    else if (sortBy === 'status') cmp = a.project.status.localeCompare(b.project.status);
+    else if (sortBy === 'lead') cmp = (a.project.managerName || '').localeCompare(b.project.managerName || '');
+    else cmp = new Date(a.project.createdAt).getTime() - new Date(b.project.createdAt).getTime();
+    return sortDir === 'asc' ? cmp : -cmp;
+  });
+
+  const totalElements = sortedProjects.length;
   const totalPages = Math.ceil(totalElements / PAGE_SIZE);
   const safePage = totalPages > 0 ? Math.min(page, totalPages - 1) : 0;
-  const paginatedProjects = filteredProjects.slice(safePage * PAGE_SIZE, (safePage + 1) * PAGE_SIZE);
+  const paginatedProjects = sortedProjects.slice(safePage * PAGE_SIZE, (safePage + 1) * PAGE_SIZE);
 
   return (
     <div className="space-y-6">
@@ -123,87 +178,85 @@ export const ProjectsPage: React.FC = () => {
         </p>
       </div>
 
-      {/* Search & Filter Toolbar */}
+      {/* Search, Filter & Inline Pagination Toolbar */}
       {projects.length > 0 && (
-        <div className="rounded-2xl bg-white p-4 shadow-xs border border-slate-200 flex flex-col lg:flex-row lg:items-center gap-3">
-          <div className="relative flex-1">
-            <Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => {
-                setSearchQuery(e.target.value);
-                setPage(0);
-              }}
-              placeholder="Search by project name, description, workspace, or lead..."
-              className="w-full rounded-lg border border-slate-300 bg-white pl-9 pr-8 py-2 text-xs text-slate-900 focus:border-indigo-500 focus:outline-hidden"
-            />
-            {searchQuery && (
-              <button
-                type="button"
-                onClick={() => {
-                  setSearchQuery('');
-                  setPage(0);
-                }}
-                className="absolute right-2.5 top-2.5 text-slate-400 hover:text-slate-600 cursor-pointer"
-                title="Clear search"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            )}
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2.5">
-            {workspaces.length > 1 && (
-              <select
-                value={selectedWorkspaceId}
+        <div className="rounded-2xl bg-white px-4 py-3 shadow-xs border border-slate-200 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2.5 flex-1 min-w-0">
+            <div className="relative w-full sm:w-56 lg:w-64">
+              <Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+              <input
+                type="text"
+                value={searchQuery}
                 onChange={(e) => {
-                  setSelectedWorkspaceId(e.target.value);
+                  setSearchQuery(e.target.value);
                   setPage(0);
                 }}
-                className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 shadow-2xs focus:border-indigo-500 focus:outline-hidden cursor-pointer"
-              >
-                <option value="">All Workspaces</option>
-                {workspaces.map((ws) => (
-                  <option key={ws.id} value={ws.id}>
-                    {ws.name}
-                  </option>
-                ))}
-              </select>
+                placeholder="Search projects..."
+                className="w-full rounded-lg border border-slate-300 bg-white pl-9 pr-8 py-2 text-xs text-slate-900 focus:border-indigo-500 focus:outline-hidden"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearchQuery('');
+                    setPage(0);
+                  }}
+                  className="absolute right-2.5 top-2.5 text-slate-400 hover:text-slate-600 cursor-pointer"
+                  title="Clear search"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+
+            {workspaces.length > 1 && (
+              <CustomSelect
+                value={selectedWorkspaceId}
+                onChange={(val) => {
+                  setSelectedWorkspaceId(val);
+                  setPage(0);
+                }}
+                options={[
+                  { value: '', label: 'All Workspaces' },
+                  ...workspaces.map((ws) => ({ value: ws.id, label: ws.name })),
+                ]}
+                minMenuWidth={220}
+                triggerClassName="px-3 py-2 text-xs font-semibold max-w-[180px]"
+              />
             )}
 
-            <select
+            <CustomSelect<ProjectStatus | ''>
               value={selectedStatus}
-              onChange={(e) => {
-                setSelectedStatus(e.target.value as ProjectStatus | '');
+              onChange={(val) => {
+                setSelectedStatus(val);
                 setPage(0);
               }}
-              className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 shadow-2xs focus:border-indigo-500 focus:outline-hidden cursor-pointer"
-            >
-              <option value="">All Statuses</option>
-              <option value="PLANNED">Planned</option>
-              <option value="IN_PROGRESS">In Progress</option>
-              <option value="ON_HOLD">On Hold</option>
-              <option value="COMPLETED">Completed</option>
-              <option value="ARCHIVED">Archived</option>
-            </select>
+              options={[
+                { value: '', label: 'All Statuses' },
+                { value: 'PLANNED', label: 'Planned' },
+                { value: 'IN_PROGRESS', label: 'In Progress' },
+                { value: 'ON_HOLD', label: 'On Hold' },
+                { value: 'COMPLETED', label: 'Completed' },
+                { value: 'ARCHIVED', label: 'Archived' },
+              ]}
+              minMenuWidth={165}
+              triggerClassName="px-3 py-2 text-xs font-semibold"
+            />
 
             {uniqueLeads.length > 0 && (
-              <select
+              <CustomSelect
                 value={selectedLead}
-                onChange={(e) => {
-                  setSelectedLead(e.target.value);
+                onChange={(val) => {
+                  setSelectedLead(val);
                   setPage(0);
                 }}
-                className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 shadow-2xs focus:border-indigo-500 focus:outline-hidden cursor-pointer"
-              >
-                <option value="">All Leads</option>
-                {uniqueLeads.map((lead) => (
-                  <option key={lead} value={lead}>
-                    {lead}
-                  </option>
-                ))}
-              </select>
+                options={[
+                  { value: '', label: 'All Leads' },
+                  ...uniqueLeads.map((lead) => ({ value: lead, label: lead })),
+                ]}
+                minMenuWidth={195}
+                triggerClassName="px-3 py-2 text-xs font-semibold max-w-[170px]"
+              />
             )}
 
             {hasActiveFilters && (
@@ -217,6 +270,14 @@ export const ProjectsPage: React.FC = () => {
               </button>
             )}
           </div>
+
+          <InlinePagination
+            page={safePage}
+            totalPages={totalPages}
+            totalElements={totalElements}
+            pageSize={PAGE_SIZE}
+            onPageChange={setPage}
+          />
         </div>
       )}
 
@@ -250,69 +311,166 @@ export const ProjectsPage: React.FC = () => {
           </button>
         </div>
       ) : (
-        <div>
-          <div className="grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-3">
-            {paginatedProjects.map(({ project, workspaceName }) => (
-              <div
-                key={project.id}
-                className="flex flex-col justify-between rounded-xl bg-white p-6 shadow-xs border border-slate-200 hover:border-slate-300 transition-all"
-              >
-                <div>
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="flex items-center gap-1.5 text-xs font-semibold text-indigo-600 min-w-0 truncate">
-                      <Building2 className="h-3.5 w-3.5 shrink-0" />
-                      <span className="truncate">{workspaceName}</span>
-                    </span>
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-slate-700">
-                        {project.status}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => setEditingProject(project)}
-                        className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-indigo-600 transition-colors cursor-pointer"
-                        title="Edit project"
-                      >
-                        <Pencil className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                  </div>
-
-                  <h3 className="mt-3 text-base font-bold text-slate-900 line-clamp-1">{project.name}</h3>
-                  <p className="mt-1 text-xs text-slate-500 line-clamp-2">
-                    {project.description || 'No description provided.'}
-                  </p>
-                  {project.managerName && (
-                    <p className="mt-2.5 text-[11px] font-medium text-slate-500">
-                      Lead: <span className="font-semibold text-slate-700">{project.managerName}</span>
-                    </p>
-                  )}
-                </div>
-
-                <div className="mt-6 border-t border-slate-100 pt-4 flex items-center justify-between">
-                  <span className="text-xs text-slate-400">
-                    {project.startDate ? new Date(project.startDate).toLocaleDateString() : 'No date'}
-                  </span>
-                  <Link
-                    to={`/projects/${project.id}`}
-                    className="flex items-center gap-1 text-xs font-semibold text-indigo-600 hover:text-indigo-700"
+        <div className="overflow-hidden rounded-2xl bg-white shadow-xs border border-slate-200">
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="border-b border-slate-200 bg-slate-50/70 text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                  <th className="py-3 pl-5 pr-4">
+                    <button
+                      type="button"
+                      onClick={() => handleSort('name')}
+                      className="inline-flex items-center gap-1.5 hover:text-slate-800 cursor-pointer"
+                    >
+                      <span>Project</span>
+                      {renderSortIcon('name')}
+                    </button>
+                  </th>
+                  <th className="py-3 px-4 hidden md:table-cell">
+                    <button
+                      type="button"
+                      onClick={() => handleSort('workspace')}
+                      className="inline-flex items-center gap-1.5 hover:text-slate-800 cursor-pointer"
+                    >
+                      <span>Workspace</span>
+                      {renderSortIcon('workspace')}
+                    </button>
+                  </th>
+                  <th className="py-3 px-4 hidden sm:table-cell">
+                    <button
+                      type="button"
+                      onClick={() => handleSort('status')}
+                      className="inline-flex items-center gap-1.5 hover:text-slate-800 cursor-pointer"
+                    >
+                      <span>Status</span>
+                      {renderSortIcon('status')}
+                    </button>
+                  </th>
+                  <th className="py-3 px-4 hidden lg:table-cell">
+                    <button
+                      type="button"
+                      onClick={() => handleSort('lead')}
+                      className="inline-flex items-center gap-1.5 hover:text-slate-800 cursor-pointer"
+                    >
+                      <span>Lead</span>
+                      {renderSortIcon('lead')}
+                    </button>
+                  </th>
+                  <th className="py-3 px-4 hidden xl:table-cell">
+                    <button
+                      type="button"
+                      onClick={() => handleSort('createdAt')}
+                      className="inline-flex items-center gap-1.5 hover:text-slate-800 cursor-pointer"
+                    >
+                      <span>Timeline</span>
+                      {renderSortIcon('createdAt')}
+                    </button>
+                  </th>
+                  <th className="py-3 pl-4 pr-5 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {paginatedProjects.map(({ project, workspaceName }) => (
+                  <tr
+                    key={project.id}
+                    onClick={() => navigate(`/projects/${project.id}`)}
+                    className="group hover:bg-slate-50/80 transition-colors cursor-pointer"
                   >
-                    <span>Kanban Board</span>
-                    <ArrowRight className="h-3.5 w-3.5" />
-                  </Link>
-                </div>
-              </div>
-            ))}
+                    <td className="py-3.5 pl-5 pr-4 max-w-sm">
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-indigo-50 text-indigo-600">
+                          <FolderKanban className="h-4 w-4" />
+                        </div>
+                        <div className="min-w-0">
+                          <Link
+                            to={`/projects/${project.id}`}
+                            onClick={(e) => e.stopPropagation()}
+                            className="text-sm font-semibold text-slate-900 group-hover:text-indigo-600 transition-colors truncate block"
+                          >
+                            {project.name}
+                          </Link>
+                          <p className="text-xs text-slate-400 truncate">
+                            {stripMarkdown(project.description) || 'No description provided.'}
+                          </p>
+                        </div>
+                      </div>
+                    </td>
+                    <td className="py-3.5 px-4 hidden md:table-cell whitespace-nowrap">
+                      <Link
+                        to={`/workspaces/${project.workspaceId}`}
+                        onClick={(e) => e.stopPropagation()}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-indigo-50 hover:text-indigo-700 transition-colors max-w-[180px]"
+                      >
+                        <Building2 className="h-3.5 w-3.5 text-indigo-500 shrink-0" />
+                        <span className="truncate">{workspaceName}</span>
+                      </Link>
+                    </td>
+                    <td className="py-3.5 px-4 hidden sm:table-cell whitespace-nowrap">
+                      <ProjectStatusBadge status={project.status} />
+                    </td>
+                    <td className="py-3.5 px-4 hidden lg:table-cell whitespace-nowrap">
+                      {project.managerName ? (
+                        <div className="flex items-center gap-2">
+                          <UserAvatar
+                            name={project.managerName}
+                            avatarUrl={project.managerAvatarUrl}
+                            size="sm"
+                          />
+                          <span className="text-xs font-medium text-slate-700 truncate max-w-[150px]">
+                            {project.managerName}
+                          </span>
+                        </div>
+                      ) : (
+                        <span className="text-xs text-slate-400">Unassigned</span>
+                      )}
+                    </td>
+                    <td className="py-3.5 px-4 hidden xl:table-cell whitespace-nowrap text-xs text-slate-500">
+                      {project.startDate
+                        ? new Date(project.startDate).toLocaleDateString([], {
+                            year: 'numeric',
+                            month: 'short',
+                            day: 'numeric',
+                          })
+                        : new Date(project.createdAt).toLocaleDateString([], {
+                            year: 'numeric',
+                            month: 'short',
+                            day: 'numeric',
+                          })}
+                    </td>
+                    <td className="py-3.5 pl-4 pr-5 text-right whitespace-nowrap">
+                      <div className="inline-flex items-center justify-end gap-1">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setEditingProject(project);
+                          }}
+                          className="rounded-lg p-1.5 text-slate-400 hover:bg-indigo-50 hover:text-indigo-600 transition-colors cursor-pointer"
+                          title="Edit project"
+                          aria-label={`Edit project ${project.name}`}
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleDeleteProject(project);
+                          }}
+                          className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600 transition-colors cursor-pointer"
+                          title="Delete project"
+                          aria-label={`Delete project ${project.name}`}
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                        <ChevronRight className="h-4 w-4 text-slate-300 group-hover:text-indigo-500 transition-colors" />
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
-
-          <PaginationControls
-            page={safePage}
-            totalPages={totalPages}
-            totalElements={totalElements}
-            pageSize={PAGE_SIZE}
-            onPageChange={setPage}
-            itemLabel="projects"
-          />
         </div>
       )}
 

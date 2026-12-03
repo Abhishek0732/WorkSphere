@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { notificationApi, taskApi } from '../../api/endpoints';
 import { PaginationControls } from '../../components/PaginationControls';
+import { NotificationsPageSkeleton } from '../../components/Skeletons';
 import type { NotificationItem } from '../../types';
 import { Bell, CheckCheck, Check, Clock, ArrowUpRight, Trash2 } from 'lucide-react';
 
@@ -94,11 +95,7 @@ export const NotificationsPage: React.FC = () => {
   };
 
   if (loading) {
-    return (
-      <div className="flex h-64 items-center justify-center">
-        <div className="h-7 w-7 animate-spin rounded-full border-2 border-indigo-600 border-t-transparent" />
-      </div>
-    );
+    return <NotificationsPageSkeleton />;
   }
 
   const unreadCount = notifications.filter((n) => !n.read).length;

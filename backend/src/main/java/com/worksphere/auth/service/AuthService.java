@@ -23,6 +23,7 @@ import com.worksphere.user.repository.UserRepository;
 import java.time.Instant;
 import java.util.Locale;
 import java.util.UUID;
+import java.util.regex.Pattern;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -35,6 +36,11 @@ import org.springframework.util.StringUtils;
 @Service
 @RequiredArgsConstructor
 public class AuthService {
+
+    private static final int MAX_AVATAR_DATA_URL_LENGTH = 500_000;
+    private static final int MAX_AVATAR_HTTP_URL_LENGTH = 2048;
+    private static final Pattern SAFE_DATA_IMAGE_PATTERN =
+            Pattern.compile("^data:image/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$");
 
     private final UserRepository userRepository;
     private final RefreshTokenRepository refreshTokenRepository;
@@ -136,7 +142,32 @@ public class AuthService {
         User user = userRepository.findById(userId)
                 .orElseThrow(() -> new ResourceNotFoundException("User not found"));
         user.setName(request.name().trim());
+
+        if (Boolean.TRUE.equals(request.removeAvatar())) {
+            user.setAvatarUrl(null);
+        } else if (request.avatarUrl() != null) {
+            user.setAvatarUrl(validateAndNormalizeAvatarUrl(request.avatarUrl()));
+        }
+
         return userMapper.toResponse(userRepository.save(user));
+    }
+
+    private String validateAndNormalizeAvatarUrl(String rawAvatarUrl) {
+        String trimmed = rawAvatarUrl.trim();
+        if (trimmed.isEmpty()) {
+            return null;
+        }
+        if (trimmed.startsWith("data:")) {
+            if (trimmed.length() > MAX_AVATAR_DATA_URL_LENGTH || !SAFE_DATA_IMAGE_PATTERN.matcher(trimmed).matches()) {
+                throw new BadRequestException("Avatar image must be a PNG, JPEG, WebP, or GIF under 350 KB");
+            }
+            return trimmed;
+        }
+        if (trimmed.length() <= MAX_AVATAR_HTTP_URL_LENGTH
+                && (trimmed.startsWith("https://") || trimmed.startsWith("http://"))) {
+            return trimmed;
+        }
+        throw new BadRequestException("Invalid avatar URL format");
     }
 
     @Transactional

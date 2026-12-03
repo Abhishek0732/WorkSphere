@@ -1,5 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { workspaceApi, projectApi, analyticsApi } from '../../api/endpoints';
+import { AnalyticsSkeleton } from '../../components/Skeletons';
+import { CustomSelect } from '../../components/TaskDetailControls';
 import type { Project, ProjectAnalytics, Workspace, WorkspaceAnalytics } from '../../types';
 import { Building2, FolderKanban } from 'lucide-react';
 
@@ -63,11 +65,7 @@ export const AnalyticsPage: React.FC = () => {
   }, [selectedProjectId]);
 
   if (loading) {
-    return (
-      <div className="flex h-64 items-center justify-center">
-        <div className="h-7 w-7 animate-spin rounded-full border-2 border-indigo-600 border-t-transparent" />
-      </div>
-    );
+    return <AnalyticsSkeleton />;
   }
 
   return (
@@ -83,18 +81,15 @@ export const AnalyticsPage: React.FC = () => {
         {/* Workspace Selector */}
         {workspaces.length > 0 && (
           <div className="flex items-center gap-2">
-            <Building2 className="h-4 w-4 text-slate-400" />
-            <select
+            <Building2 className="h-4 w-4 text-slate-400 shrink-0" />
+            <CustomSelect
               value={selectedWorkspaceId}
-              onChange={(e) => setSelectedWorkspaceId(e.target.value)}
-              className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-900 shadow-2xs focus:outline-hidden cursor-pointer"
-            >
-              {workspaces.map((w) => (
-                <option key={w.id} value={w.id}>
-                  {w.name}
-                </option>
-              ))}
-            </select>
+              onChange={(val) => setSelectedWorkspaceId(val)}
+              options={workspaces.map((w) => ({ value: w.id, label: w.name }))}
+              align="right"
+              minMenuWidth={220}
+              triggerClassName="px-3 py-2 text-sm font-semibold max-w-[240px]"
+            />
           </div>
         )}
       </div>
@@ -160,18 +155,15 @@ export const AnalyticsPage: React.FC = () => {
               <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
                 <h3 className="text-base font-bold text-slate-900">Project Performance Drilldown</h3>
                 <div className="flex items-center gap-2">
-                  <FolderKanban className="h-4 w-4 text-slate-400" />
-                  <select
+                  <FolderKanban className="h-4 w-4 text-slate-400 shrink-0" />
+                  <CustomSelect
                     value={selectedProjectId}
-                    onChange={(e) => setSelectedProjectId(e.target.value)}
-                    className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-900 shadow-2xs focus:outline-hidden cursor-pointer"
-                  >
-                    {projects.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.name}
-                      </option>
-                    ))}
-                  </select>
+                    onChange={(val) => setSelectedProjectId(val)}
+                    options={projects.map((p) => ({ value: p.id, label: p.name }))}
+                    align="right"
+                    minMenuWidth={220}
+                    triggerClassName="px-3 py-1.5 text-xs font-semibold max-w-[240px]"
+                  />
                 </div>
               </div>
 

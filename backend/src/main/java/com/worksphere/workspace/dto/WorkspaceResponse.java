@@ -10,6 +10,7 @@ public record WorkspaceResponse(
         String description,
         UUID ownerId,
         String ownerName,
+        String ownerAvatarUrl,
         Role currentUserRole,
         Instant createdAt,
         Instant updatedAt

@@ -1,8 +1,10 @@
 import React, { useEffect, useState, useCallback, useRef } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
-import { Bell, LogOut, CheckSquare, Check, CheckCheck, Clock, ArrowRight, Trash2 } from 'lucide-react';
+import { Bell, LogOut, CheckSquare, Check, CheckCheck, Clock, ArrowRight, Trash2, User as UserIcon } from 'lucide-react';
 import { notificationApi, taskApi } from '../api/endpoints';
+import { UserAvatar } from './UserAvatar';
+import { NotificationDropdownSkeleton } from './Skeletons';
 import type { NotificationItem } from '../types';
 
 const PREVIEW_LIMIT = 6;
@@ -12,9 +14,11 @@ export const Navbar: React.FC = () => {
   const navigate = useNavigate();
   const [unreadCount, setUnreadCount] = useState<number>(0);
   const [isOpen, setIsOpen] = useState(false);
+  const [isProfileOpen, setIsProfileOpen] = useState(false);
   const [previewItems, setPreviewItems] = useState<NotificationItem[]>([]);
   const [loadingPreview, setLoadingPreview] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
+  const profileMenuRef = useRef<HTMLDivElement>(null);
 
   const fetchUnreadCount = useCallback(async () => {
     if (!user) return;
@@ -44,6 +48,7 @@ export const Navbar: React.FC = () => {
       setUnreadCount(0);
       setPreviewItems([]);
       setIsOpen(false);
+      setIsProfileOpen(false);
       return;
     }
 
@@ -69,16 +74,21 @@ export const Navbar: React.FC = () => {
   }, [user, isOpen, fetchUnreadCount, fetchPreview]);
 
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen && !isProfileOpen) return;
 
     const handleClickOutside = (e: MouseEvent) => {
-      if (dropdownRef.current && !dropdownRef.current.contains(e.target as Node)) {
+      const target = e.target as Node;
+      if (isOpen && dropdownRef.current && !dropdownRef.current.contains(target)) {
         setIsOpen(false);
+      }
+      if (isProfileOpen && profileMenuRef.current && !profileMenuRef.current.contains(target)) {
+        setIsProfileOpen(false);
       }
     };
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setIsOpen(false);
+        setIsProfileOpen(false);
       }
     };
 
@@ -88,14 +98,23 @@ export const Navbar: React.FC = () => {
       document.removeEventListener('mousedown', handleClickOutside);
       document.removeEventListener('keydown', handleKeyDown);
     };
-  }, [isOpen]);
+  }, [isOpen, isProfileOpen]);
 
   const handleToggleDropdown = () => {
     const next = !isOpen;
     setIsOpen(next);
     if (next) {
+      setIsProfileOpen(false);
       fetchUnreadCount();
       fetchPreview();
+    }
+  };
+
+  const handleToggleProfileMenu = () => {
+    const next = !isProfileOpen;
+    setIsProfileOpen(next);
+    if (next) {
+      setIsOpen(false);
     }
   };
 
@@ -224,9 +243,7 @@ export const Navbar: React.FC = () => {
 
               <div className="max-h-96 overflow-y-auto divide-y divide-slate-100">
                 {loadingPreview && previewItems.length === 0 ? (
-                  <div className="flex h-32 items-center justify-center">
-                    <div className="h-5 w-5 animate-spin rounded-full border-2 border-indigo-600 border-t-transparent" />
-                  </div>
+                  <NotificationDropdownSkeleton />
                 ) : previewItems.length === 0 ? (
                   <div className="py-10 px-4 text-center">
                     <Bell className="mx-auto h-8 w-8 text-slate-300" />
@@ -296,34 +313,57 @@ export const Navbar: React.FC = () => {
         </div>
 
         {user && (
-          <div className="flex items-center gap-3 border-l border-slate-200 pl-4">
-            <Link
-              to="/profile"
-              title="View my profile"
-              className="flex items-center gap-2.5 rounded-lg px-2 py-1 hover:bg-slate-100 transition-colors"
-            >
-              <div className="hidden sm:flex flex-col text-right">
-                <span className="text-sm font-semibold text-slate-900">{user.name}</span>
-                <span className="text-xs text-slate-500">{user.email}</span>
-              </div>
-              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-indigo-600 text-xs font-bold text-white shadow-2xs">
-                {user.name
-                  .trim()
-                  .split(/\s+/)
-                  .slice(0, 2)
-                  .map((p) => p[0])
-                  .join('')
-                  .toUpperCase()}
-              </div>
-            </Link>
+          <div className="relative" ref={profileMenuRef}>
             <button
-              onClick={handleLogout}
-              className="flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50 hover:text-rose-600 transition-colors cursor-pointer"
-              title="Sign Out"
+              type="button"
+              onClick={handleToggleProfileMenu}
+              aria-expanded={isProfileOpen}
+              aria-haspopup="true"
+              title={user.name}
+              aria-label="Account menu"
+              className={`flex items-center justify-center rounded-full p-0.5 transition-all cursor-pointer ${
+                isProfileOpen ? 'ring-2 ring-indigo-500' : 'ring-2 ring-transparent hover:ring-slate-200'
+              }`}
             >
-              <LogOut className="h-4 w-4" />
-              <span>Sign out</span>
+              <UserAvatar name={user.name} avatarUrl={user.avatarUrl} size="lg" className="shadow-2xs" />
             </button>
+
+            {isProfileOpen && (
+              <div className="absolute right-0 mt-2 w-64 rounded-2xl bg-white shadow-xl border border-slate-200 overflow-hidden z-50">
+                <div className="flex items-center gap-3 border-b border-slate-100 px-4 py-3.5 bg-slate-50/60">
+                  <UserAvatar name={user.name} avatarUrl={user.avatarUrl} size="lg" className="shadow-2xs" />
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm font-semibold text-slate-900 truncate">{user.name}</p>
+                    <p className="text-xs text-slate-500 truncate">{user.email}</p>
+                  </div>
+                </div>
+
+                <div className="py-1.5">
+                  <Link
+                    to="/profile"
+                    onClick={() => setIsProfileOpen(false)}
+                    className="flex items-center gap-2.5 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 hover:text-indigo-600 transition-colors"
+                  >
+                    <UserIcon className="h-4 w-4 text-slate-400" />
+                    <span>Profile</span>
+                  </Link>
+                </div>
+
+                <div className="border-t border-slate-100 py-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsProfileOpen(false);
+                      handleLogout();
+                    }}
+                    className="flex w-full items-center gap-2.5 px-4 py-2 text-xs font-semibold text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
+                  >
+                    <LogOut className="h-4 w-4" />
+                    <span>Sign out</span>
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         )}
       </div>

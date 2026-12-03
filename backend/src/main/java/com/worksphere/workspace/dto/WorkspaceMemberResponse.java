@@ -9,6 +9,7 @@ public record WorkspaceMemberResponse(
         UUID userId,
         String name,
         String email,
+        String avatarUrl,
         Role role,
         Instant joinedAt
 ) {

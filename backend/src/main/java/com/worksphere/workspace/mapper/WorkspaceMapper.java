@@ -19,6 +19,7 @@ public class WorkspaceMapper {
                 workspace.getDescription(),
                 workspace.getOwner().getId(),
                 workspace.getOwner().getName(),
+                workspace.getOwner().getAvatarUrl(),
                 currentUserRole,
                 workspace.getCreatedAt(),
                 workspace.getUpdatedAt()
@@ -31,6 +32,7 @@ public class WorkspaceMapper {
                 member.getUser().getId(),
                 member.getUser().getName(),
                 member.getUser().getEmail(),
+                member.getUser().getAvatarUrl(),
                 member.getRole(),
                 member.getJoinedAt()
         );
