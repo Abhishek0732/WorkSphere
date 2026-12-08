@@ -12,17 +12,54 @@ import {
   Loader2,
   Send,
   X,
+  Download,
+  Check,
 } from 'lucide-react';
+import { downloadMediaFile } from '../../utils/downloadMedia';
 import type { User, WorkspaceMember } from '../../types';
 import { RichCommentContent } from './RichCommentContent';
 import { UserAvatar } from '../../components/UserAvatar';
+
+interface AttachedImage {
+  id: string;
+  name: string;
+  dataUrl: string;
+}
 
 interface RichCommentEditorProps {
   members: WorkspaceMember[];
   currentUser: User | null;
   onSubmit: (content: string) => Promise<void>;
   placeholder?: string;
+  initialContent?: string;
+  initialExpanded?: boolean;
+  submitLabel?: string;
+  onCancel?: () => void;
 }
+
+const parseInitialCommentContent = (raw?: string): { text: string; images: AttachedImage[] } => {
+  if (!raw) return { text: '', images: [] };
+  const textLines: string[] = [];
+  const images: AttachedImage[] = [];
+
+  raw.split('\n').forEach((line, idx) => {
+    const match = line.trim().match(/^!\[(.*?)\]\((.*?)\)$/);
+    if (match) {
+      images.push({
+        id: `existing-${idx}-${Math.random().toString(36).slice(2, 7)}`,
+        name: match[1] || 'image',
+        dataUrl: match[2],
+      });
+    } else {
+      textLines.push(line);
+    }
+  });
+
+  return {
+    text: textLines.join('\n').trim(),
+    images,
+  };
+};
 
 // Client-side image compression: keeps images crisp, max 1200px, JPEG 0.85
 const processImageFile = (file: File): Promise<string> => {
@@ -70,10 +107,16 @@ export const RichCommentEditor: React.FC<RichCommentEditorProps> = ({
   currentUser,
   onSubmit,
   placeholder = 'Add a comment... (Type @ to mention, paste images directly)',
+  initialContent,
+  initialExpanded = false,
+  submitLabel,
+  onCancel,
 }) => {
-  const [isExpanded, setIsExpanded] = useState(false);
+  const initialParsed = parseInitialCommentContent(initialContent);
+  const [isExpanded, setIsExpanded] = useState(initialExpanded);
   const [activeTab, setActiveTab] = useState<'write' | 'preview'>('write');
-  const [content, setContent] = useState('');
+  const [content, setContent] = useState(initialParsed.text);
+  const [attachedImages, setAttachedImages] = useState<AttachedImage[]>(initialParsed.images);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isUploadingImage, setIsUploadingImage] = useState(false);
 
@@ -127,15 +170,29 @@ export const RichCommentEditor: React.FC<RichCommentEditorProps> = ({
     }, 0);
   };
 
-  // Image insertion helper
-  const insertImageMarkdown = (dataUrl: string, filename = 'image') => {
-    const textarea = textareaRef.current;
-    const pos = textarea ? textarea.selectionStart : content.length;
-    const before = content.substring(0, pos);
-    const after = content.substring(pos);
+  // Image attachment helper (renders live preview thumbnail instead of raw base64 in textarea)
+  const attachImage = (dataUrl: string, filename = 'image') => {
+    const safeName = filename.replace(/[\[\]()\r\n]/g, '').trim() || 'image';
+    const id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    setAttachedImages((prev) => [...prev, { id, name: safeName, dataUrl }]);
+    setTimeout(() => {
+      textareaRef.current?.focus();
+    }, 0);
+  };
 
-    const imageTag = `\n![${filename}](${dataUrl})\n`;
-    setContent(`${before}${imageTag}${after}`);
+  const removeAttachedImage = (id: string) => {
+    setAttachedImages((prev) => prev.filter((img) => img.id !== id));
+  };
+
+  const buildCombinedContent = () => {
+    const parts: string[] = [];
+    if (content.trim()) {
+      parts.push(content.trim());
+    }
+    for (const img of attachedImages) {
+      parts.push(`![${img.name}](${img.dataUrl})`);
+    }
+    return parts.join('\n\n');
   };
 
   // Handle image file selection
@@ -151,7 +208,7 @@ export const RichCommentEditor: React.FC<RichCommentEditorProps> = ({
     try {
       setIsUploadingImage(true);
       const dataUrl = await processImageFile(file);
-      insertImageMarkdown(dataUrl, file.name);
+      attachImage(dataUrl, file.name);
     } catch {
       alert('Failed to attach image. Please try again.');
     } finally {
@@ -171,7 +228,7 @@ export const RichCommentEditor: React.FC<RichCommentEditorProps> = ({
           try {
             setIsUploadingImage(true);
             const dataUrl = await processImageFile(file);
-            insertImageMarkdown(dataUrl, 'screenshot');
+            attachImage(dataUrl, 'screenshot');
           } catch {
             alert('Failed to paste screenshot.');
           } finally {
@@ -263,14 +320,18 @@ export const RichCommentEditor: React.FC<RichCommentEditorProps> = ({
   // Submit comment
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!content.trim() || isSubmitting) return;
+    const combined = buildCombinedContent();
+    if (!combined || isSubmitting) return;
 
     try {
       setIsSubmitting(true);
-      await onSubmit(content.trim());
-      setContent('');
-      setIsExpanded(false);
-      setActiveTab('write');
+      await onSubmit(combined);
+      if (!onCancel) {
+        setContent('');
+        setAttachedImages([]);
+        setIsExpanded(false);
+        setActiveTab('write');
+      }
     } finally {
       setIsSubmitting(false);
     }
@@ -321,11 +382,15 @@ export const RichCommentEditor: React.FC<RichCommentEditorProps> = ({
         <button
           type="button"
           onClick={() => {
-            setIsExpanded(false);
             setShowMentions(false);
+            if (onCancel) {
+              onCancel();
+            } else {
+              setIsExpanded(false);
+            }
           }}
           className="rounded-lg p-1 text-slate-400 hover:bg-slate-200 hover:text-slate-600 cursor-pointer"
-          title="Collapse editor"
+          title={onCancel ? 'Cancel editing' : 'Collapse editor'}
         >
           <X className="h-4 w-4" />
         </button>
@@ -494,12 +559,61 @@ export const RichCommentEditor: React.FC<RichCommentEditorProps> = ({
               )}
             </div>
           )}
+
+          {/* Live Image Thumbnail Strip */}
+          {attachedImages.length > 0 && (
+            <div className="pt-2 border-t border-slate-100">
+              <p className="mb-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                Attached Images ({attachedImages.length})
+              </p>
+              <div className="flex flex-wrap gap-2.5">
+                {attachedImages.map((img) => (
+                  <div
+                    key={img.id}
+                    className="group relative rounded-xl border border-slate-200 bg-slate-50 p-1.5 shadow-2xs"
+                  >
+                    <img
+                      src={img.dataUrl}
+                      alt={img.name}
+                      className="h-24 max-w-[180px] rounded-lg object-contain bg-white"
+                    />
+                    <div className="mt-1 flex items-center justify-between gap-1.5 px-0.5">
+                      <p
+                        className="max-w-[130px] truncate text-[10px] font-medium text-slate-500"
+                        title={img.name}
+                      >
+                        {img.name}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => downloadMediaFile(img.dataUrl, img.name)}
+                        className="rounded p-0.5 text-slate-400 hover:bg-indigo-50 hover:text-indigo-600 transition-colors cursor-pointer"
+                        title="Download image"
+                        aria-label={`Download ${img.name}`}
+                      >
+                        <Download className="h-3 w-3" />
+                      </button>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => removeAttachedImage(img.id)}
+                      className="absolute -right-1.5 -top-1.5 rounded-full bg-slate-800 p-1 text-white shadow-sm hover:bg-rose-600 transition-colors cursor-pointer"
+                      title="Remove image"
+                      aria-label={`Remove ${img.name}`}
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       ) : (
         /* Preview Tab */
         <div className="p-4 bg-slate-50/50 min-h-[120px]">
-          {content.trim() ? (
-            <RichCommentContent content={content} members={members} />
+          {content.trim() || attachedImages.length > 0 ? (
+            <RichCommentContent content={buildCombinedContent()} members={members} />
           ) : (
             <p className="text-xs text-slate-400 italic">Nothing to preview yet. Write some markdown or paste an image!</p>
           )}
@@ -507,17 +621,21 @@ export const RichCommentEditor: React.FC<RichCommentEditorProps> = ({
       )}
 
       {/* Footer Controls */}
-      <div className="flex items-center justify-between border-t border-slate-100 bg-slate-50/50 px-3 py-2 text-xs">
-        <span className="text-[11px] text-slate-400">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 bg-slate-50/50 px-3 py-2 text-xs">
+        <span className="hidden sm:inline text-[11px] text-slate-400">
           Pro-tip: Paste screenshots directly with <kbd className="font-mono bg-white border border-slate-200 px-1 py-0.5 rounded shadow-2xs">Ctrl+V</kbd>
         </span>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 ml-auto">
           <button
             type="button"
             onClick={() => {
-              setIsExpanded(false);
               setShowMentions(false);
+              if (onCancel) {
+                onCancel();
+              } else {
+                setIsExpanded(false);
+              }
             }}
             className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
           >
@@ -526,13 +644,18 @@ export const RichCommentEditor: React.FC<RichCommentEditorProps> = ({
           <button
             type="button"
             onClick={handleSubmit}
-            disabled={!content.trim() || isSubmitting}
-            title="Send comment"
-            aria-label="Send comment"
-            className="flex items-center justify-center rounded-lg bg-indigo-600 px-3 py-1.5 text-white hover:bg-indigo-700 disabled:opacity-50 transition-colors shadow-2xs cursor-pointer"
+            disabled={(!content.trim() && attachedImages.length === 0) || isSubmitting}
+            title={submitLabel || 'Send comment'}
+            aria-label={submitLabel || 'Send comment'}
+            className="flex items-center justify-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50 transition-colors shadow-2xs cursor-pointer"
           >
             {isSubmitting ? (
               <Loader2 className="h-4 w-4 animate-spin" />
+            ) : submitLabel ? (
+              <>
+                <Check className="h-3.5 w-3.5" />
+                <span>{submitLabel}</span>
+              </>
             ) : (
               <Send className="h-4 w-4" />
             )}

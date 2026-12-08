@@ -5,6 +5,7 @@ import { useAuth } from '../../context/AuthContext';
 import { WorkspacesGridSkeleton } from '../../components/Skeletons';
 import { InlinePagination } from '../../components/PaginationControls';
 import { CustomSelect } from '../../components/TaskDetailControls';
+import { useConfirm } from '../../components/ConfirmDialog';
 import { UserAvatar } from '../../components/UserAvatar';
 import { RichTextEditor } from '../../components/RichTextEditor';
 import { stripMarkdown } from '../comments/RichCommentContent';
@@ -29,6 +30,7 @@ type WorkspaceSortKey = 'name' | 'role' | 'owner' | 'createdAt';
 export const WorkspacesPage: React.FC = () => {
   const navigate = useNavigate();
   const { user: currentUser } = useAuth();
+  const confirm = useConfirm();
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
   const [roleFilter, setRoleFilter] = useState<Role | ''>('');
@@ -98,7 +100,12 @@ export const WorkspacesPage: React.FC = () => {
   });
 
   const handleDeleteWorkspace = async (ws: Workspace) => {
-    if (!confirm(`Are you sure you want to delete workspace "${ws.name}"?`)) return;
+    const ok = await confirm({
+      title: 'Delete Workspace',
+      message: `Are you sure you want to delete workspace "${ws.name}"? This action cannot be undone.`,
+      confirmLabel: 'Delete Workspace',
+    });
+    if (!ok) return;
     try {
       await workspaceApi.delete(ws.id);
       setWorkspaces((prev) => prev.filter((item) => item.id !== ws.id));
@@ -240,7 +247,7 @@ export const WorkspacesPage: React.FC = () => {
       {loading ? (
         <WorkspacesGridSkeleton />
       ) : workspaces.length === 0 ? (
-        <div className="rounded-2xl border-2 border-dashed border-slate-200 p-12 text-center">
+        <div className="rounded-2xl border-2 border-dashed border-slate-200 p-6 sm:p-12 text-center">
           <Building2 className="mx-auto h-12 w-12 text-slate-300" />
           <h3 className="mt-3 text-base font-semibold text-slate-800">No workspaces yet</h3>
           <p className="mt-1 text-sm text-slate-500">
@@ -255,7 +262,7 @@ export const WorkspacesPage: React.FC = () => {
           </button>
         </div>
       ) : filteredWorkspaces.length === 0 ? (
-        <div className="rounded-2xl border-2 border-dashed border-slate-200 bg-white p-12 text-center">
+        <div className="rounded-2xl border-2 border-dashed border-slate-200 bg-white p-6 sm:p-12 text-center">
           <Building2 className="mx-auto h-12 w-12 text-slate-300" />
           <h3 className="mt-3 text-base font-semibold text-slate-800">No matching workspaces</h3>
           <p className="mt-1 text-sm text-slate-500">
@@ -318,7 +325,7 @@ export const WorkspacesPage: React.FC = () => {
                     onClick={() => navigate(`/workspaces/${ws.id}`)}
                     className="group hover:bg-slate-50/80 transition-colors cursor-pointer"
                   >
-                    <td className="py-3.5 pl-5 pr-4 max-w-md">
+                    <td className="py-3.5 pl-3.5 pr-3 sm:pl-5 sm:pr-4 max-w-[200px] sm:max-w-md">
                       <div className="flex items-center gap-3 min-w-0">
                         <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-indigo-50 text-indigo-600">
                           <Building2 className="h-4 w-4" />
@@ -400,8 +407,8 @@ export const WorkspacesPage: React.FC = () => {
 
       {/* Create Workspace Modal */}
       {isModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 backdrop-blur-xs p-4">
-          <div className="w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-2xl bg-white p-6 shadow-xl border border-slate-200">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 backdrop-blur-xs p-2.5 sm:p-4">
+          <div className="w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-2xl bg-white p-4 sm:p-6 shadow-xl border border-slate-200">
             <h3 className="text-lg font-bold text-slate-900">Create New Workspace</h3>
             <p className="mt-1 text-xs text-slate-500">
               Workspaces isolate your projects, tasks, and member permissions.

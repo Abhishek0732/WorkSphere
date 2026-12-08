@@ -7,6 +7,7 @@ import { useDocumentTitle } from '../../hooks/useDocumentTitle';
 import { UserAvatar } from '../../components/UserAvatar';
 import { ProjectBoardSkeleton } from '../../components/Skeletons';
 import { AssigneeDropdown, CustomSelect } from '../../components/TaskDetailControls';
+import { useConfirm } from '../../components/ConfirmDialog';
 import type {
   Comment,
   Project,
@@ -56,6 +57,7 @@ export const ProjectDetailsPage: React.FC = () => {
   const { id, taskId } = useParams<{ id: string; taskId?: string }>();
   const navigate = useNavigate();
   const { user: currentUser } = useAuth();
+  const confirm = useConfirm();
 
   const [project, setProject] = useState<Project | null>(null);
   const [isEditProjectModalOpen, setIsEditProjectModalOpen] = useState(false);
@@ -93,6 +95,7 @@ export const ProjectDetailsPage: React.FC = () => {
         : 'Project Board'
   );
   const [comments, setComments] = useState<Comment[]>([]);
+  const [editingCommentId, setEditingCommentId] = useState<string | null>(null);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [copiedLink, setCopiedLink] = useState(false);
 
@@ -240,7 +243,12 @@ export const ProjectDetailsPage: React.FC = () => {
       setErrorBanner(`Move or delete the ${countInStage} task(s) in "${stage.name}" before removing this stage.`);
       return;
     }
-    if (!confirm(`Delete stage "${stage.name}"?`)) return;
+    const ok = await confirm({
+      title: 'Delete Stage',
+      message: `Are you sure you want to delete stage "${stage.name}"?`,
+      confirmLabel: 'Delete Stage',
+    });
+    if (!ok) return;
 
     setErrorBanner(null);
     try {
@@ -453,6 +461,7 @@ export const ProjectDetailsPage: React.FC = () => {
     setEditDesc(task.description || '');
     setIsEditingTitle(false);
     setIsEditingDesc(false);
+    setEditingCommentId(null);
     setCopiedLink(false);
     setErrorBanner(null);
     try {
@@ -474,6 +483,7 @@ export const ProjectDetailsPage: React.FC = () => {
     setSelectedTask(null);
     setIsEditingTitle(false);
     setIsEditingDesc(false);
+    setEditingCommentId(null);
     setCopiedLink(false);
     if (id && taskId) {
       navigate(`/projects/${id}`);
@@ -489,6 +499,7 @@ export const ProjectDetailsPage: React.FC = () => {
         setSelectedTask(null);
         setIsEditingTitle(false);
         setIsEditingDesc(false);
+        setEditingCommentId(null);
       }
       return;
     }
@@ -539,8 +550,25 @@ export const ProjectDetailsPage: React.FC = () => {
     }
   };
 
+  const handleUpdateComment = async (commentId: string, content: string) => {
+    if (!selectedTask || !content.trim()) return;
+    try {
+      await taskApi.updateComment(commentId, content.trim());
+      const res = await taskApi.listComments(selectedTask.id);
+      setComments(res.content);
+      setEditingCommentId(null);
+    } catch (err: unknown) {
+      alert(err instanceof Error ? err.message : 'Failed to update comment');
+    }
+  };
+
   const handleDeleteComment = async (commentId: string) => {
-    if (!confirm('Are you sure you want to delete this comment?')) return;
+    const ok = await confirm({
+      title: 'Delete Comment',
+      message: 'Are you sure you want to delete this comment? This action cannot be undone.',
+      confirmLabel: 'Delete Comment',
+    });
+    if (!ok) return;
     try {
       await taskApi.deleteComment(commentId);
       if (selectedTask) {
@@ -553,7 +581,12 @@ export const ProjectDetailsPage: React.FC = () => {
   };
 
   const handleDeleteTask = async (targetTaskId: string) => {
-    if (!confirm('Are you sure you want to delete this task?')) return;
+    const ok = await confirm({
+      title: 'Delete Task',
+      message: 'Are you sure you want to delete this task? All comments and details will be removed.',
+      confirmLabel: 'Delete Task',
+    });
+    if (!ok) return;
     try {
       await taskApi.delete(targetTaskId);
       closeTaskDetails();
@@ -702,7 +735,7 @@ export const ProjectDetailsPage: React.FC = () => {
             )}
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={() => setIsAddingStage(true)}
@@ -819,7 +852,7 @@ export const ProjectDetailsPage: React.FC = () => {
 
       {/* Dynamic User-Defined Kanban Board */}
       {stages.length === 0 && unassignedStageTasks.length === 0 && !hasBoardFilters ? (
-        <div className="flex-1 flex items-center justify-center rounded-2xl border-2 border-dashed border-slate-200 bg-white/60 p-10">
+        <div className="flex-1 flex items-center justify-center rounded-2xl border-2 border-dashed border-slate-200 bg-white/60 p-5 sm:p-10">
           <div className="w-full max-w-md text-center space-y-4">
             <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-indigo-50 text-indigo-600">
               <Columns3 className="h-6 w-6" />
@@ -892,10 +925,10 @@ export const ProjectDetailsPage: React.FC = () => {
           </div>
         </div>
       ) : (
-        <div className="flex gap-4 overflow-x-auto pb-2 lg:flex-1 lg:min-h-0 items-stretch">
+        <div className="flex gap-3 sm:gap-4 overflow-x-auto pb-2 lg:flex-1 lg:min-h-0 items-stretch snap-x snap-mandatory sm:snap-none">
           {/* Conditional tray ONLY when pre-existing tasks have no stage */}
           {unassignedStageTasks.length > 0 && (
-            <div className="w-76 shrink-0 flex flex-col rounded-xl bg-amber-50/80 border border-amber-200/80 p-3 min-h-[320px] max-h-[640px] lg:min-h-0 lg:max-h-none lg:h-full">
+            <div className="w-[84vw] max-w-[304px] sm:w-76 shrink-0 snap-start flex flex-col rounded-xl bg-amber-50/80 border border-amber-200/80 p-3 min-h-[320px] max-h-[640px] lg:min-h-0 lg:max-h-none lg:h-full">
               <div className="flex items-center justify-between pb-2 shrink-0">
                 <span className="text-xs font-bold uppercase tracking-wider text-amber-800">
                   Unstaged Tasks
@@ -928,7 +961,7 @@ export const ProjectDetailsPage: React.FC = () => {
                 onDragOver={(e) => handleColumnDragOver(e, stage.id)}
                 onDragLeave={(e) => handleColumnDragLeave(e, stage.id)}
                 onDrop={(e) => handleColumnDrop(e, stage)}
-                className={`w-76 shrink-0 flex flex-col rounded-xl p-3 min-h-[320px] max-h-[640px] lg:min-h-0 lg:max-h-none lg:h-full transition-all ${
+                className={`w-[84vw] max-w-[304px] sm:w-76 shrink-0 snap-start flex flex-col rounded-xl p-3 min-h-[320px] max-h-[640px] lg:min-h-0 lg:max-h-none lg:h-full transition-all ${
                   isDropTarget
                     ? 'bg-indigo-50/80 ring-2 ring-indigo-400 ring-inset'
                     : 'bg-slate-100/80'
@@ -1146,8 +1179,8 @@ export const ProjectDetailsPage: React.FC = () => {
 
       {/* Create Task Modal */}
       {isTaskModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 backdrop-blur-xs p-4">
-          <div className="w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-2xl bg-white p-6 shadow-xl border border-slate-200">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 backdrop-blur-xs p-2.5 sm:p-4">
+          <div className="w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-2xl bg-white p-4 sm:p-6 shadow-xl border border-slate-200">
             <h3 className="text-lg font-bold text-slate-900">Create Task</h3>
             <form onSubmit={handleCreateTask} className="mt-4 space-y-4">
               <div>
@@ -1258,25 +1291,25 @@ export const ProjectDetailsPage: React.FC = () => {
       {/* Jira-style 2-Column Task Details Modal */}
       {selectedTask && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 backdrop-blur-xs p-4 overflow-y-auto"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 backdrop-blur-xs p-2 sm:p-4 overflow-y-auto"
           onClick={closeTaskDetails}
         >
           <div
-            className="w-full max-w-4xl rounded-2xl bg-white shadow-2xl border border-slate-200 max-h-[90vh] flex flex-col overflow-hidden"
+            className="w-full max-w-4xl rounded-2xl bg-white shadow-2xl border border-slate-200 max-h-[92vh] sm:max-h-[90vh] flex flex-col overflow-hidden"
             onClick={(e) => e.stopPropagation()}
           >
             {/* Modal Top Bar */}
-            <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4 bg-slate-50/50">
-              <div className="flex items-center gap-2">
-                <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+            <div className="flex items-center justify-between gap-2 border-b border-slate-200 px-4 py-3 sm:px-6 sm:py-4 bg-slate-50/50">
+              <div className="flex items-center gap-2 min-w-0 flex-1">
+                <span className="text-xs font-semibold uppercase tracking-wider text-slate-500 truncate max-w-[140px] sm:max-w-xs">
                   {project.name}
                 </span>
-                <span className="text-slate-300">/</span>
-                <span className="rounded-md bg-indigo-50 px-2 py-0.5 text-xs font-semibold text-indigo-700">
+                <span className="text-slate-300 shrink-0">/</span>
+                <span className="rounded-md bg-indigo-50 px-2 py-0.5 text-xs font-semibold text-indigo-700 truncate">
                   {selectedTask.status}
                 </span>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
                 <button
                   type="button"
                   onClick={handleCopyTaskLink}
@@ -1291,7 +1324,7 @@ export const ProjectDetailsPage: React.FC = () => {
                   ) : (
                     <>
                       <Link2 className="h-3.5 w-3.5" />
-                      <span>Copy link</span>
+                      <span className="hidden sm:inline">Copy link</span>
                     </>
                   )}
                 </button>
@@ -1314,7 +1347,7 @@ export const ProjectDetailsPage: React.FC = () => {
             {/* Modal Body: 2 Columns */}
             <div className="grid grid-cols-1 md:grid-cols-3 divide-y md:divide-y-0 md:divide-x divide-slate-200 overflow-y-auto flex-1">
               {/* Main Content (2 cols) */}
-              <div className="md:col-span-2 p-6 space-y-6">
+              <div className="md:col-span-2 p-4 sm:p-6 space-y-5 sm:space-y-6">
                 {/* Title */}
                 <div>
                   {isEditingTitle ? (
@@ -1448,7 +1481,7 @@ export const ProjectDetailsPage: React.FC = () => {
                     <span>Activity & Comments ({comments.length})</span>
                   </h4>
 
-                  <div className="space-y-3 max-h-64 overflow-y-auto pr-1">
+                  <div className="space-y-3 max-h-80 overflow-y-auto pr-1">
                     {comments.length === 0 ? (
                       <p className="text-xs text-slate-400 italic py-2">No comments yet. Start the conversation!</p>
                     ) : (
@@ -1469,20 +1502,48 @@ export const ProjectDetailsPage: React.FC = () => {
                                     month: 'short',
                                     day: 'numeric',
                                   })}
+                                  {c.updatedAt && c.updatedAt !== c.createdAt && (
+                                    <span className="ml-1 italic text-slate-400">(edited)</span>
+                                  )}
                                 </span>
-                                {currentUser && currentUser.id === c.authorId && (
-                                  <button
-                                    type="button"
-                                    onClick={() => handleDeleteComment(c.id)}
-                                    className="opacity-0 group-hover:opacity-100 rounded p-1 text-slate-400 hover:text-rose-600 transition-all cursor-pointer"
-                                    title="Delete comment"
-                                  >
-                                    <Trash2 className="h-3 w-3" />
-                                  </button>
+                                {currentUser && currentUser.id === c.authorId && editingCommentId !== c.id && (
+                                  <div className="flex items-center gap-0.5 opacity-100 md:opacity-0 md:group-hover:opacity-100 transition-opacity">
+                                    <button
+                                      type="button"
+                                      onClick={() => setEditingCommentId(c.id)}
+                                      className="rounded p-1 text-slate-400 hover:bg-indigo-50 hover:text-indigo-600 transition-colors cursor-pointer"
+                                      title="Edit comment"
+                                      aria-label="Edit comment"
+                                    >
+                                      <Pencil className="h-3 w-3" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleDeleteComment(c.id)}
+                                      className="rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600 transition-colors cursor-pointer"
+                                      title="Delete comment"
+                                      aria-label="Delete comment"
+                                    >
+                                      <Trash2 className="h-3 w-3" />
+                                    </button>
+                                  </div>
                                 )}
                               </div>
                             </div>
-                            <RichCommentContent content={c.content} members={members} />
+                            {editingCommentId === c.id ? (
+                              <RichCommentEditor
+                                key={`edit-${c.id}`}
+                                members={members}
+                                currentUser={currentUser}
+                                initialContent={c.content}
+                                initialExpanded
+                                submitLabel="Save"
+                                onCancel={() => setEditingCommentId(null)}
+                                onSubmit={(updatedContent) => handleUpdateComment(c.id, updatedContent)}
+                              />
+                            ) : (
+                              <RichCommentContent content={c.content} members={members} />
+                            )}
                           </div>
                         </div>
                       ))
@@ -1501,7 +1562,7 @@ export const ProjectDetailsPage: React.FC = () => {
               </div>
 
               {/* Sidebar Details (1 col) */}
-              <div className="p-6 space-y-5 bg-slate-50/40">
+              <div className="p-4 sm:p-6 space-y-5 bg-slate-50/40">
                 <h4 className="text-xs font-bold uppercase tracking-wider text-slate-400">Details</h4>
 
                 {/* Dynamic Stage */}

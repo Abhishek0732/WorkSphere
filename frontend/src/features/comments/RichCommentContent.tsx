@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { AtSign, X, Maximize2 } from 'lucide-react';
+import { AtSign, X, Maximize2, Download } from 'lucide-react';
+import { downloadMediaFile } from '../../utils/downloadMedia';
 import type { WorkspaceMember } from '../../types';
 
 export const stripMarkdown = (text?: string): string => {
@@ -23,7 +24,7 @@ interface RichCommentContentProps {
 }
 
 export const RichCommentContent: React.FC<RichCommentContentProps> = ({ content, members = [] }) => {
-  const [lightboxSrc, setLightboxSrc] = useState<string | null>(null);
+  const [lightboxImage, setLightboxImage] = useState<{ src: string; alt: string } | null>(null);
 
   // Parse markdown images !\[(.*?)\]\((.*?)\) and split into segments
   const renderFormattedText = (text: string) => {
@@ -120,17 +121,32 @@ export const RichCommentContent: React.FC<RichCommentContentProps> = ({ content,
                 src={src}
                 alt={alt || 'Attached image'}
                 loading="lazy"
-                onClick={() => setLightboxSrc(src)}
+                onClick={() => setLightboxImage({ src, alt: alt || 'Attached image' })}
                 className="max-h-72 max-w-full rounded-xl border border-slate-200 bg-white object-contain shadow-xs cursor-zoom-in hover:shadow-md transition-shadow"
               />
-              <button
-                type="button"
-                onClick={() => setLightboxSrc(src)}
-                className="absolute right-2 top-2 rounded-lg bg-black/60 p-1.5 text-white opacity-0 group-hover:opacity-100 transition-opacity hover:bg-black/80"
-                title="View full resolution"
-              >
-                <Maximize2 className="h-3.5 w-3.5" />
-              </button>
+              <div className="absolute right-2 top-2 flex items-center gap-1.5 opacity-100 md:opacity-0 md:group-hover:opacity-100 transition-opacity">
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    downloadMediaFile(src, alt || 'attachment');
+                  }}
+                  className="rounded-lg bg-black/65 p-1.5 text-white hover:bg-black/85 transition-colors cursor-pointer"
+                  title="Download image"
+                  aria-label={`Download ${alt || 'image'}`}
+                >
+                  <Download className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setLightboxImage({ src, alt: alt || 'Attached image' })}
+                  className="rounded-lg bg-black/65 p-1.5 text-white hover:bg-black/85 transition-colors cursor-pointer"
+                  title="View full resolution"
+                  aria-label="View full resolution"
+                >
+                  <Maximize2 className="h-3.5 w-3.5" />
+                </button>
+              </div>
             </div>
           );
         }
@@ -199,21 +215,38 @@ export const RichCommentContent: React.FC<RichCommentContentProps> = ({ content,
       })}
 
       {/* Lightbox Modal for Fullscreen Image View */}
-      {lightboxSrc && (
+      {lightboxImage && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4"
-          onClick={() => setLightboxSrc(null)}
+          onClick={() => setLightboxImage(null)}
         >
           <div className="relative max-h-[90vh] max-w-[90vw]" onClick={(e) => e.stopPropagation()}>
-            <button
-              onClick={() => setLightboxSrc(null)}
-              className="absolute -top-10 right-0 rounded-full bg-white/20 p-1.5 text-white hover:bg-white/40 transition-colors"
-            >
-              <X className="h-6 w-6" />
-            </button>
+            <div className="absolute -top-11 left-0 right-0 flex items-center justify-between gap-4">
+              <span className="truncate text-xs font-medium text-white/90">{lightboxImage.alt}</span>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => downloadMediaFile(lightboxImage.src, lightboxImage.alt)}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-white/20 px-3 py-1.5 text-xs font-semibold text-white hover:bg-white/35 transition-colors cursor-pointer"
+                  title="Download image"
+                >
+                  <Download className="h-4 w-4" />
+                  <span>Download</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setLightboxImage(null)}
+                  className="rounded-full bg-white/20 p-1.5 text-white hover:bg-white/35 transition-colors cursor-pointer"
+                  title="Close"
+                  aria-label="Close lightbox"
+                >
+                  <X className="h-5 w-5" />
+                </button>
+              </div>
+            </div>
             <img
-              src={lightboxSrc}
-              alt="Enlarged attachment"
+              src={lightboxImage.src}
+              alt={lightboxImage.alt}
               className="max-h-[85vh] max-w-[85vw] rounded-xl object-contain shadow-2xl"
             />
           </div>

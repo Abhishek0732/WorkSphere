@@ -4,6 +4,7 @@ import type { Workspace } from '../../types';
 import { AlertCircle, Trash2, X } from 'lucide-react';
 
 import { RichTextEditor } from '../../components/RichTextEditor';
+import { useConfirm } from '../../components/ConfirmDialog';
 
 interface EditWorkspaceModalProps {
   workspace: Workspace | null;
@@ -20,6 +21,7 @@ export const EditWorkspaceModal: React.FC<EditWorkspaceModalProps> = ({
   onUpdated,
   onDeleted,
 }) => {
+  const confirm = useConfirm();
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [saving, setSaving] = useState(false);
@@ -57,7 +59,12 @@ export const EditWorkspaceModal: React.FC<EditWorkspaceModalProps> = ({
 
   const handleDelete = async () => {
     if (!onDeleted || !canDelete) return;
-    if (!confirm(`Are you sure you want to delete workspace "${workspace.name}"?`)) return;
+    const ok = await confirm({
+      title: 'Delete Workspace',
+      message: `Are you sure you want to delete workspace "${workspace.name}"? This action cannot be undone.`,
+      confirmLabel: 'Delete Workspace',
+    });
+    if (!ok) return;
 
     setError(null);
     setDeleting(true);
@@ -74,11 +81,11 @@ export const EditWorkspaceModal: React.FC<EditWorkspaceModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 backdrop-blur-xs p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 backdrop-blur-xs p-2.5 sm:p-4"
       onClick={onClose}
     >
       <div
-        className="w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-2xl bg-white p-6 shadow-xl border border-slate-200"
+        className="w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-2xl bg-white p-4 sm:p-6 shadow-xl border border-slate-200"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between">

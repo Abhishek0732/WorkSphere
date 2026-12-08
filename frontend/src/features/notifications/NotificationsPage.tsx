@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { notificationApi, taskApi } from '../../api/endpoints';
 import { PaginationControls } from '../../components/PaginationControls';
 import { NotificationsPageSkeleton } from '../../components/Skeletons';
+import { useConfirm } from '../../components/ConfirmDialog';
 import type { NotificationItem } from '../../types';
 import { Bell, CheckCheck, Check, Clock, ArrowUpRight, Trash2 } from 'lucide-react';
 
@@ -10,6 +11,7 @@ const NOTIF_PAGE_SIZE = 20;
 
 export const NotificationsPage: React.FC = () => {
   const navigate = useNavigate();
+  const confirm = useConfirm();
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [page, setPage] = useState(0);
   const [totalPages, setTotalPages] = useState(0);
@@ -71,7 +73,12 @@ export const NotificationsPage: React.FC = () => {
   };
 
   const handleClearAll = async () => {
-    if (!confirm('Clear all notifications?')) return;
+    const ok = await confirm({
+      title: 'Clear All Notifications',
+      message: 'This will permanently delete all of your notifications.',
+      confirmLabel: 'Clear all',
+    });
+    if (!ok) return;
     try {
       await notificationApi.deleteAll();
       notifyNavbar();
@@ -134,7 +141,7 @@ export const NotificationsPage: React.FC = () => {
       </div>
 
       {notifications.length === 0 ? (
-        <div className="rounded-2xl border-2 border-dashed border-slate-200 p-12 text-center">
+        <div className="rounded-2xl border-2 border-dashed border-slate-200 p-6 sm:p-12 text-center">
           <Bell className="mx-auto h-12 w-12 text-slate-300" />
           <h3 className="mt-3 text-base font-semibold text-slate-800">All caught up!</h3>
           <p className="mt-1 text-sm text-slate-500">You have no notifications at this time.</p>
@@ -145,7 +152,7 @@ export const NotificationsPage: React.FC = () => {
             {notifications.map((n) => (
               <div
                 key={n.id}
-                className={`p-4 flex items-start justify-between gap-4 transition-colors ${
+                className={`p-3.5 sm:p-4 flex items-start justify-between gap-3 sm:gap-4 transition-colors ${
                   n.read ? 'bg-white' : 'bg-indigo-50/40'
                 }`}
               >

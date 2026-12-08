@@ -36,11 +36,11 @@ export const DashboardPage: React.FC = () => {
   }
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-6 sm:space-y-8">
       {/* Welcome Header */}
-      <div className="rounded-2xl bg-white p-6 shadow-xs border border-slate-200 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+      <div className="rounded-2xl bg-white p-4 sm:p-6 shadow-xs border border-slate-200 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900">
+          <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900">
             Welcome back, {user?.name}!
           </h1>
           <p className="mt-1 text-sm text-slate-500">
@@ -101,9 +101,9 @@ export const DashboardPage: React.FC = () => {
       </div>
 
       {/* Workspaces & Recent Tasks Split */}
-      <div className="grid grid-cols-1 gap-8 lg:grid-cols-2">
+      <div className="grid grid-cols-1 gap-5 sm:gap-8 lg:grid-cols-2">
         {/* Workspaces */}
-        <div className="rounded-xl bg-white p-6 border border-slate-200 shadow-xs space-y-4">
+        <div className="rounded-xl bg-white p-4 sm:p-6 border border-slate-200 shadow-xs space-y-4">
           <div className="flex items-center justify-between">
             <h2 className="text-base font-bold text-slate-900">Your Workspaces</h2>
             <Link to="/workspaces" className="text-xs font-semibold text-indigo-600 hover:text-indigo-700">
@@ -118,18 +118,18 @@ export const DashboardPage: React.FC = () => {
           ) : (
             <div className="divide-y divide-slate-100">
               {workspaces.map((ws) => (
-                <div key={ws.id} className="py-3 flex items-center justify-between">
-                  <div>
-                    <Link to={`/workspaces/${ws.id}`} className="font-semibold text-slate-800 hover:text-indigo-600">
+                <div key={ws.id} className="py-3 flex items-center justify-between gap-3">
+                  <div className="min-w-0 flex-1">
+                    <Link to={`/workspaces/${ws.id}`} className="font-semibold text-slate-800 hover:text-indigo-600 truncate block">
                       {ws.name}
                     </Link>
-                    <p className="text-xs text-slate-400">
+                    <p className="text-xs text-slate-400 truncate">
                       Owner: {ws.ownerName} • Role: {ws.currentUserRole}
                     </p>
                   </div>
                   <Link
                     to={`/workspaces/${ws.id}`}
-                    className="rounded-md border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-600 hover:bg-slate-50"
+                    className="rounded-md border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-600 hover:bg-slate-50 shrink-0"
                   >
                     Open
                   </Link>
@@ -140,7 +140,7 @@ export const DashboardPage: React.FC = () => {
         </div>
 
         {/* Assigned Deliverables */}
-        <div className="rounded-xl bg-white p-6 border border-slate-200 shadow-xs space-y-4">
+        <div className="rounded-xl bg-white p-4 sm:p-6 border border-slate-200 shadow-xs space-y-4">
           <div className="flex items-center justify-between">
             <h2 className="text-base font-bold text-slate-900">Assigned Deliverables</h2>
             <Link to="/my-tasks" className="text-xs font-semibold text-indigo-600 hover:text-indigo-700">
@@ -155,10 +155,15 @@ export const DashboardPage: React.FC = () => {
           ) : (
             <div className="divide-y divide-slate-100">
               {myTasks.map((t) => (
-                <div key={t.id} className="py-3 flex items-center justify-between">
-                  <div>
-                    <p className="font-medium text-slate-800">{t.title}</p>
-                    <div className="flex items-center gap-2 text-xs text-slate-400">
+                <div key={t.id} className="py-3 flex items-center justify-between gap-3">
+                  <div className="min-w-0 flex-1">
+                    <Link
+                      to={`/projects/${t.projectId}/tasks/${t.id}`}
+                      className="font-medium text-slate-800 hover:text-indigo-600 truncate block"
+                    >
+                      {t.title}
+                    </Link>
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-400 mt-0.5">
                       <span className="font-semibold uppercase tracking-wider text-indigo-600">{t.status}</span>
                       <span>•</span>
                       <span>Priority: {t.priority}</span>

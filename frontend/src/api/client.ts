@@ -93,12 +93,28 @@ export async function apiFetch<T>(endpoint: string, options: RequestOptions = {}
     }
   }
 
-  const data = await response.json();
+  const rawText = await response.text();
+  let data: Record<string, unknown> | null = null;
+  if (rawText) {
+    try {
+      data = JSON.parse(rawText) as Record<string, unknown>;
+    } catch {
+      data = null;
+    }
+  }
 
   if (!response.ok) {
-    const message = data.message || data.error || 'Request failed';
+    const message =
+      (data && (typeof data.message === 'string' ? data.message : typeof data.error === 'string' ? data.error : null)) ||
+      rawText ||
+      response.statusText ||
+      'Request failed';
     throw new Error(message);
   }
 
-  return data.data !== undefined ? data.data : data;
+  if (!data) {
+    return undefined as T;
+  }
+
+  return (data.data !== undefined ? data.data : data) as T;
 }

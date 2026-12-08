@@ -226,6 +226,12 @@ export const taskApi = {
       body: JSON.stringify({ content }),
     }),
 
+  updateComment: (commentId: string, content: string) =>
+    apiFetch<Comment>(`/comments/${commentId}`, {
+      method: 'PUT',
+      body: JSON.stringify({ content }),
+    }),
+
   deleteComment: (commentId: string) =>
     apiFetch<void>(`/comments/${commentId}`, { method: 'DELETE' }),
 };

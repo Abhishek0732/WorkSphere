@@ -204,9 +204,9 @@ export const ProfilePage: React.FC = () => {
       </div>
 
       {/* Identity Overview Card */}
-      <div className="rounded-2xl bg-white p-6 shadow-xs border border-slate-200">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div className="flex items-center gap-4">
+      <div className="rounded-2xl bg-white p-4 sm:p-6 shadow-xs border border-slate-200">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div className="flex flex-col sm:flex-row items-start sm:items-center gap-4 min-w-0">
             <div className="relative group shrink-0">
               <UserAvatar name={user.name} avatarUrl={user.avatarUrl} size="xl" className="shadow-xs" />
               <button
@@ -239,9 +239,9 @@ export const ProfilePage: React.FC = () => {
                   <span>{user.status}</span>
                 </span>
               </div>
-              <p className="mt-1 flex items-center gap-1.5 text-sm text-slate-500 truncate">
+              <p className="mt-1 flex items-center gap-1.5 text-sm text-slate-500 min-w-0">
                 <Mail className="h-3.5 w-3.5 text-slate-400 shrink-0" />
-                <span>{user.email}</span>
+                <span className="truncate">{user.email}</span>
               </p>
               <div className="mt-2 flex flex-wrap items-center gap-3 text-xs">
                 <button
@@ -276,7 +276,7 @@ export const ProfilePage: React.FC = () => {
             </div>
           </div>
 
-          <div className="flex items-center gap-3 shrink-0">
+          <div className="grid grid-cols-2 sm:flex items-center gap-3 shrink-0">
             <Link
               to="/workspaces"
               className="rounded-xl border border-slate-200 bg-slate-50/70 px-4 py-2.5 hover:border-indigo-300 hover:bg-indigo-50/40 transition-colors"
@@ -313,7 +313,7 @@ export const ProfilePage: React.FC = () => {
         {/* Profile Details Form */}
         <form
           onSubmit={handleSaveProfile}
-          className="rounded-2xl bg-white p-6 shadow-xs border border-slate-200 space-y-4 flex flex-col justify-between"
+          className="rounded-2xl bg-white p-4 sm:p-6 shadow-xs border border-slate-200 space-y-4 flex flex-col justify-between"
         >
           <div className="space-y-4">
             <div className="flex items-center gap-2">
@@ -386,7 +386,7 @@ export const ProfilePage: React.FC = () => {
         {/* Change Password Form */}
         <form
           onSubmit={handleChangePassword}
-          className="rounded-2xl bg-white p-6 shadow-xs border border-slate-200 space-y-4 flex flex-col justify-between"
+          className="rounded-2xl bg-white p-4 sm:p-6 shadow-xs border border-slate-200 space-y-4 flex flex-col justify-between"
         >
           <div className="space-y-4">
             <div className="flex items-center gap-2">

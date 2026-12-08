@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { stageApi, taskApi } from '../../api/endpoints';
-import { PaginationControls } from '../../components/PaginationControls';
+import { InlinePagination } from '../../components/PaginationControls';
 import { MyTasksTableSkeleton } from '../../components/Skeletons';
 import { CustomSelect } from '../../components/TaskDetailControls';
 import { stripMarkdown } from '../comments/RichCommentContent';
@@ -174,30 +174,30 @@ export const MyTasksPage: React.FC = () => {
         </div>
       </div>
 
-      {/* Search & Filter Toolbar */}
-      <div className="rounded-2xl bg-white p-4 shadow-xs border border-slate-200 flex flex-col md:flex-row md:items-center gap-3">
-        <div className="relative flex-1">
-          <Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
-          <input
-            type="text"
-            value={searchInput}
-            onChange={(e) => setSearchInput(e.target.value)}
-            placeholder="Search by task title, description, or project..."
-            className="w-full rounded-lg border border-slate-300 bg-white pl-9 pr-8 py-2 text-xs text-slate-900 focus:border-indigo-500 focus:outline-hidden"
-          />
-          {searchInput && (
-            <button
-              type="button"
-              onClick={() => setSearchInput('')}
-              className="absolute right-2.5 top-2.5 text-slate-400 hover:text-slate-600 cursor-pointer"
-              title="Clear search"
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
-          )}
-        </div>
+      {/* Search, Filter & Inline Pagination Toolbar */}
+      <div className="rounded-2xl bg-white px-4 py-3 shadow-xs border border-slate-200 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2.5 flex-1 min-w-0">
+          <div className="relative w-full sm:w-56 lg:w-64">
+            <Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+            <input
+              type="text"
+              value={searchInput}
+              onChange={(e) => setSearchInput(e.target.value)}
+              placeholder="Search tasks or projects..."
+              className="w-full rounded-lg border border-slate-300 bg-white pl-9 pr-8 py-2 text-xs text-slate-900 focus:border-indigo-500 focus:outline-hidden"
+            />
+            {searchInput && (
+              <button
+                type="button"
+                onClick={() => setSearchInput('')}
+                className="absolute right-2.5 top-2.5 text-slate-400 hover:text-slate-600 cursor-pointer"
+                title="Clear search"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
           <CustomSelect
             value={selectedStage}
             onChange={(val) => {
@@ -240,6 +240,14 @@ export const MyTasksPage: React.FC = () => {
             </button>
           )}
         </div>
+
+        <InlinePagination
+          page={page}
+          totalPages={totalPages}
+          totalElements={totalElements}
+          pageSize={MY_TASKS_PAGE_SIZE}
+          onPageChange={setPage}
+        />
       </div>
 
       {errorBanner && (
@@ -251,7 +259,7 @@ export const MyTasksPage: React.FC = () => {
       {loading ? (
         <MyTasksTableSkeleton />
       ) : tasks.length === 0 ? (
-        <div className="rounded-2xl border-2 border-dashed border-slate-200 bg-white p-12 text-center">
+        <div className="rounded-2xl border-2 border-dashed border-slate-200 bg-white p-6 sm:p-12 text-center">
           <CheckSquare className="mx-auto h-12 w-12 text-slate-300" />
           <h3 className="mt-3 text-base font-semibold text-slate-800">No matching tasks found</h3>
           <p className="mt-1 text-sm text-slate-500">
@@ -294,7 +302,7 @@ export const MyTasksPage: React.FC = () => {
                 return (
                   <div
                     key={task.id}
-                    className="grid grid-cols-1 lg:grid-cols-12 gap-3 lg:gap-4 items-start lg:items-center px-5 py-4 hover:bg-slate-50/70 transition-colors"
+                    className="grid grid-cols-1 lg:grid-cols-12 gap-3 lg:gap-4 items-start lg:items-center px-3.5 py-3.5 sm:px-5 sm:py-4 hover:bg-slate-50/70 transition-colors"
                   >
                     {/* Task Title, Description & Reporter */}
                     <div className="lg:col-span-5 space-y-1 min-w-0">
@@ -373,7 +381,7 @@ export const MyTasksPage: React.FC = () => {
                     </div>
 
                     {/* Stage Selector & Board Link */}
-                    <div className="lg:col-span-2 flex items-center lg:justify-end gap-2">
+                    <div className="lg:col-span-2 flex items-center justify-between lg:justify-end gap-2">
                       {projectStages.length > 0 ? (
                         <CustomSelect
                           value={task.stageId || ''}
@@ -404,15 +412,6 @@ export const MyTasksPage: React.FC = () => {
               })}
             </div>
           </div>
-
-          <PaginationControls
-            page={page}
-            totalPages={totalPages}
-            totalElements={totalElements}
-            pageSize={MY_TASKS_PAGE_SIZE}
-            onPageChange={setPage}
-            itemLabel="tasks"
-          />
         </div>
       )}
     </div>

@@ -33,7 +33,7 @@ export const PaginationControls: React.FC<PaginationControlsProps> = ({
         <span className="font-semibold text-slate-800">{totalElements}</span> {itemLabel}
       </p>
 
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center justify-between sm:justify-end gap-2">
         <button
           type="button"
           onClick={() => onPageChange(page - 1)}

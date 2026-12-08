@@ -1,7 +1,7 @@
 import React, { useEffect, useState, useCallback, useRef } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
-import { Bell, LogOut, CheckSquare, Check, CheckCheck, Clock, ArrowRight, Trash2, User as UserIcon } from 'lucide-react';
+import { Bell, LogOut, CheckSquare, Check, CheckCheck, Clock, ArrowRight, Trash2, User as UserIcon, Menu } from 'lucide-react';
 import { notificationApi, taskApi } from '../api/endpoints';
 import { UserAvatar } from './UserAvatar';
 import { NotificationDropdownSkeleton } from './Skeletons';
@@ -9,7 +9,11 @@ import type { NotificationItem } from '../types';
 
 const PREVIEW_LIMIT = 6;
 
-export const Navbar: React.FC = () => {
+interface NavbarProps {
+  onOpenMobileMenu?: () => void;
+}
+
+export const Navbar: React.FC<NavbarProps> = ({ onOpenMobileMenu }) => {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
   const [unreadCount, setUnreadCount] = useState<number>(0);
@@ -185,17 +189,27 @@ export const Navbar: React.FC = () => {
   };
 
   return (
-    <header className="sticky top-0 z-30 flex h-16 w-full items-center justify-between border-b border-slate-200 bg-white px-6 shadow-xs">
-      <div className="flex items-center gap-3">
-        <Link to="/dashboard" className="flex items-center gap-2">
-          <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-indigo-600 text-white font-bold shadow-xs">
-            <CheckSquare className="h-5 w-5" />
+    <header className="sticky top-0 z-30 flex h-16 w-full items-center justify-between border-b border-slate-200 bg-white px-3 sm:px-6 shadow-xs">
+      <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+        {onOpenMobileMenu && (
+          <button
+            type="button"
+            onClick={onOpenMobileMenu}
+            aria-label="Open navigation menu"
+            className="md:hidden rounded-lg p-2 text-slate-600 hover:bg-slate-100 hover:text-slate-900 transition-colors cursor-pointer"
+          >
+            <Menu className="h-5 w-5" />
+          </button>
+        )}
+        <Link to="/dashboard" className="flex items-center gap-2 min-w-0">
+          <div className="flex h-8 w-8 sm:h-9 sm:w-9 shrink-0 items-center justify-center rounded-lg bg-indigo-600 text-white font-bold shadow-xs">
+            <CheckSquare className="h-4 w-4 sm:h-5 sm:w-5" />
           </div>
-          <span className="text-xl font-bold tracking-tight text-slate-900">WorkSphere</span>
+          <span className="text-lg sm:text-xl font-bold tracking-tight text-slate-900 truncate">WorkSphere</span>
         </Link>
       </div>
 
-      <div className="flex items-center gap-4">
+      <div className="flex items-center gap-2 sm:gap-4 shrink-0">
         <div className="relative" ref={dropdownRef}>
           <button
             type="button"
@@ -218,8 +232,8 @@ export const Navbar: React.FC = () => {
           </button>
 
           {isOpen && (
-            <div className="absolute right-0 mt-2 w-80 sm:w-96 rounded-2xl bg-white shadow-xl border border-slate-200 overflow-hidden z-50">
-              <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3">
+            <div className="fixed inset-x-3 top-[4.25rem] sm:inset-x-auto sm:top-auto sm:absolute sm:right-0 sm:mt-2 sm:w-96 rounded-2xl bg-white shadow-xl border border-slate-200 overflow-hidden z-50 flex flex-col max-h-[calc(100vh-5.5rem)]">
+              <div className="shrink-0 flex items-center justify-between gap-2 border-b border-slate-100 px-4 py-3">
                 <div className="flex items-center gap-2">
                   <h3 className="text-sm font-bold text-slate-900">Notifications</h3>
                   {unreadCount > 0 && (
@@ -241,7 +255,7 @@ export const Navbar: React.FC = () => {
                 )}
               </div>
 
-              <div className="max-h-96 overflow-y-auto divide-y divide-slate-100">
+              <div className="flex-1 min-h-0 max-h-96 overflow-y-auto divide-y divide-slate-100">
                 {loadingPreview && previewItems.length === 0 ? (
                   <NotificationDropdownSkeleton />
                 ) : previewItems.length === 0 ? (
@@ -289,7 +303,7 @@ export const Navbar: React.FC = () => {
                         <button
                           type="button"
                           onClick={(e) => handleDelete(e, n)}
-                          className="rounded p-1 text-slate-400 opacity-0 group-hover:opacity-100 hover:bg-rose-50 hover:text-rose-600 transition-all cursor-pointer"
+                          className="rounded p-1 text-slate-400 opacity-100 md:opacity-0 md:group-hover:opacity-100 hover:bg-rose-50 hover:text-rose-600 transition-all cursor-pointer"
                           title="Delete notification"
                         >
                           <Trash2 className="h-3.5 w-3.5" />
@@ -303,7 +317,7 @@ export const Navbar: React.FC = () => {
               <Link
                 to="/notifications"
                 onClick={() => setIsOpen(false)}
-                className="flex items-center justify-center gap-1.5 border-t border-slate-100 bg-slate-50/80 px-4 py-2.5 text-xs font-semibold text-indigo-600 hover:bg-slate-100 hover:text-indigo-700 transition-colors"
+                className="shrink-0 flex items-center justify-center gap-1.5 border-t border-slate-100 bg-slate-50/80 px-4 py-2.5 text-xs font-semibold text-indigo-600 hover:bg-slate-100 hover:text-indigo-700 transition-colors"
               >
                 <span>View all notifications</span>
                 <ArrowRight className="h-3.5 w-3.5" />
@@ -329,7 +343,7 @@ export const Navbar: React.FC = () => {
             </button>
 
             {isProfileOpen && (
-              <div className="absolute right-0 mt-2 w-64 rounded-2xl bg-white shadow-xl border border-slate-200 overflow-hidden z-50">
+              <div className="absolute right-0 mt-2 w-[min(16rem,calc(100vw-1.5rem))] rounded-2xl bg-white shadow-xl border border-slate-200 overflow-hidden z-50">
                 <div className="flex items-center gap-3 border-b border-slate-100 px-4 py-3.5 bg-slate-50/60">
                   <UserAvatar name={user.name} avatarUrl={user.avatarUrl} size="lg" className="shadow-2xs" />
                   <div className="min-w-0 flex-1">

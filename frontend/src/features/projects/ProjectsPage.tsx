@@ -4,6 +4,7 @@ import { workspaceApi, projectApi } from '../../api/endpoints';
 import { InlinePagination } from '../../components/PaginationControls';
 import { ProjectsPageSkeleton } from '../../components/Skeletons';
 import { CustomSelect } from '../../components/TaskDetailControls';
+import { useConfirm } from '../../components/ConfirmDialog';
 import { UserAvatar } from '../../components/UserAvatar';
 import { ProjectStatusBadge } from '../../components/ProjectStatusBadge';
 import { stripMarkdown } from '../comments/RichCommentContent';
@@ -27,6 +28,7 @@ type ProjectSortKey = 'name' | 'workspace' | 'status' | 'lead' | 'createdAt';
 
 export const ProjectsPage: React.FC = () => {
   const navigate = useNavigate();
+  const confirm = useConfirm();
   const [projects, setProjects] = useState<{ project: Project; workspaceName: string }[]>([]);
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [editingProject, setEditingProject] = useState<Project | null>(null);
@@ -121,7 +123,12 @@ export const ProjectsPage: React.FC = () => {
   };
 
   const handleDeleteProject = async (project: Project) => {
-    if (!confirm(`Are you sure you want to delete project "${project.name}"?`)) return;
+    const ok = await confirm({
+      title: 'Delete Project',
+      message: `Are you sure you want to delete project "${project.name}"? This action cannot be undone.`,
+      confirmLabel: 'Delete Project',
+    });
+    if (!ok) return;
     try {
       await projectApi.delete(project.id);
       setProjects((prev) => prev.filter((item) => item.project.id !== project.id));
@@ -282,7 +289,7 @@ export const ProjectsPage: React.FC = () => {
       )}
 
       {projects.length === 0 ? (
-        <div className="rounded-2xl border-2 border-dashed border-slate-200 p-12 text-center">
+        <div className="rounded-2xl border-2 border-dashed border-slate-200 p-6 sm:p-12 text-center">
           <FolderKanban className="mx-auto h-12 w-12 text-slate-300" />
           <h3 className="mt-3 text-base font-semibold text-slate-800">No projects found</h3>
           <p className="mt-1 text-sm text-slate-500">
@@ -296,7 +303,7 @@ export const ProjectsPage: React.FC = () => {
           </Link>
         </div>
       ) : filteredProjects.length === 0 ? (
-        <div className="rounded-2xl border-2 border-dashed border-slate-200 bg-white p-12 text-center">
+        <div className="rounded-2xl border-2 border-dashed border-slate-200 bg-white p-6 sm:p-12 text-center">
           <FolderKanban className="mx-auto h-12 w-12 text-slate-300" />
           <h3 className="mt-3 text-base font-semibold text-slate-800">No matching projects</h3>
           <p className="mt-1 text-sm text-slate-500">
@@ -376,7 +383,7 @@ export const ProjectsPage: React.FC = () => {
                     onClick={() => navigate(`/projects/${project.id}`)}
                     className="group hover:bg-slate-50/80 transition-colors cursor-pointer"
                   >
-                    <td className="py-3.5 pl-5 pr-4 max-w-sm">
+                    <td className="py-3.5 pl-3.5 pr-3 sm:pl-5 sm:pr-4 max-w-[200px] sm:max-w-sm">
                       <div className="flex items-center gap-3 min-w-0">
                         <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-indigo-50 text-indigo-600">
                           <FolderKanban className="h-4 w-4" />

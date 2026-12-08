@@ -120,7 +120,7 @@ export const AnalyticsPage: React.FC = () => {
           </div>
 
           {/* Status Breakdown Bar */}
-          <div className="rounded-2xl bg-white p-6 shadow-xs border border-slate-200 space-y-4">
+          <div className="rounded-2xl bg-white p-4 sm:p-6 shadow-xs border border-slate-200 space-y-4">
             <h3 className="text-base font-bold text-slate-900">Task Status Distribution</h3>
 
             <div className="space-y-3">
@@ -151,10 +151,10 @@ export const AnalyticsPage: React.FC = () => {
 
           {/* Project-specific Analytics */}
           {projects.length > 0 && (
-            <div className="rounded-2xl bg-white p-6 shadow-xs border border-slate-200 space-y-5">
+            <div className="rounded-2xl bg-white p-4 sm:p-6 shadow-xs border border-slate-200 space-y-5">
               <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
                 <h3 className="text-base font-bold text-slate-900">Project Performance Drilldown</h3>
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 min-w-0">
                   <FolderKanban className="h-4 w-4 text-slate-400 shrink-0" />
                   <CustomSelect
                     value={selectedProjectId}
@@ -162,7 +162,7 @@ export const AnalyticsPage: React.FC = () => {
                     options={projects.map((p) => ({ value: p.id, label: p.name }))}
                     align="right"
                     minMenuWidth={220}
-                    triggerClassName="px-3 py-1.5 text-xs font-semibold max-w-[240px]"
+                    triggerClassName="px-3 py-1.5 text-xs font-semibold w-full sm:w-auto max-w-full sm:max-w-[240px]"
                   />
                 </div>
               </div>
@@ -187,7 +187,7 @@ export const AnalyticsPage: React.FC = () => {
           )}
         </div>
       ) : (
-        <div className="rounded-2xl border-2 border-dashed border-slate-200 p-12 text-center text-sm text-slate-500">
+        <div className="rounded-2xl border-2 border-dashed border-slate-200 p-6 sm:p-12 text-center text-sm text-slate-500">
           No analytics data available for this workspace yet.
         </div>
       )}

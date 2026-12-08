@@ -58,7 +58,7 @@ export const InvitationsPage: React.FC = () => {
       </div>
 
       {invitations.length === 0 ? (
-        <div className="rounded-2xl border-2 border-dashed border-slate-200 p-12 text-center">
+        <div className="rounded-2xl border-2 border-dashed border-slate-200 p-6 sm:p-12 text-center">
           <Mail className="mx-auto h-12 w-12 text-slate-300" />
           <h3 className="mt-3 text-base font-semibold text-slate-800">No pending invitations</h3>
           <p className="mt-1 text-sm text-slate-500">
@@ -70,7 +70,7 @@ export const InvitationsPage: React.FC = () => {
           {invitations.map((inv) => (
             <div
               key={inv.id}
-              className="rounded-xl bg-white p-5 shadow-xs border border-slate-200 flex flex-col justify-between"
+              className="rounded-xl bg-white p-4 sm:p-5 shadow-xs border border-slate-200 flex flex-col justify-between"
             >
               <div>
                 <div className="flex items-center gap-2 text-indigo-600 font-semibold text-sm">

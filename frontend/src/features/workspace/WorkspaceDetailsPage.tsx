@@ -5,6 +5,7 @@ import { useAuth } from '../../context/AuthContext';
 import { InlinePagination } from '../../components/PaginationControls';
 import { WorkspaceDetailsSkeleton } from '../../components/Skeletons';
 import { CustomSelect } from '../../components/TaskDetailControls';
+import { useConfirm } from '../../components/ConfirmDialog';
 import { EditProjectModal } from '../projects/EditProjectModal';
 import { EditWorkspaceModal } from './EditWorkspaceModal';
 import { useDocumentTitle } from '../../hooks/useDocumentTitle';
@@ -46,6 +47,7 @@ export const WorkspaceDetailsPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const { user: currentUser } = useAuth();
+  const confirm = useConfirm();
 
   const [workspace, setWorkspace] = useState<Workspace | null>(null);
   useDocumentTitle(workspace && workspace.id === id ? workspace.name : 'Workspace');
@@ -231,7 +233,13 @@ export const WorkspaceDetailsPage: React.FC = () => {
   };
 
   const handleRemoveMember = async (userId: string) => {
-    if (!id || !confirm('Remove this member from the workspace?')) return;
+    if (!id) return;
+    const ok = await confirm({
+      title: 'Remove Member',
+      message: 'Are you sure you want to remove this member from the workspace?',
+      confirmLabel: 'Remove Member',
+    });
+    if (!ok) return;
     try {
       await workspaceApi.removeMember(id, userId);
       setMembers((prev) => prev.filter((m) => m.userId !== userId));
@@ -298,7 +306,13 @@ export const WorkspaceDetailsPage: React.FC = () => {
   };
 
   const handleDeleteProject = async (proj: Project) => {
-    if (!id || !confirm(`Are you sure you want to delete project "${proj.name}"?`)) return;
+    if (!id) return;
+    const ok = await confirm({
+      title: 'Delete Project',
+      message: `Are you sure you want to delete project "${proj.name}"? This action cannot be undone.`,
+      confirmLabel: 'Delete Project',
+    });
+    if (!ok) return;
     try {
       await projectApi.delete(proj.id);
       const nextPage = projects.length === 1 && projectPage > 0 ? projectPage - 1 : projectPage;
@@ -344,12 +358,14 @@ export const WorkspaceDetailsPage: React.FC = () => {
   return (
     <div className="space-y-6">
       {/* Workspace Header */}
-      <div className="rounded-2xl bg-white p-6 shadow-xs border border-slate-200">
-        <div className="flex items-start justify-between">
-          <div>
-            <div className="flex items-center gap-3">
-              <h1 className="text-2xl font-bold tracking-tight text-slate-900">{workspace.name}</h1>
-              <span className="rounded-full bg-indigo-50 px-2.5 py-0.5 text-xs font-semibold text-indigo-700">
+      <div className="rounded-2xl bg-white p-4 sm:p-6 shadow-xs border border-slate-200">
+        <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-4">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2.5 sm:gap-3">
+              <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900 break-words">
+                {workspace.name}
+              </h1>
+              <span className="rounded-full bg-indigo-50 px-2.5 py-0.5 text-xs font-semibold text-indigo-700 shrink-0">
                 {workspace.currentUserRole || 'MEMBER'}
               </span>
             </div>
@@ -363,7 +379,7 @@ export const WorkspaceDetailsPage: React.FC = () => {
             <p className="mt-2 text-xs text-slate-400">Created by {workspace.ownerName}</p>
           </div>
 
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
             {isAdmin && (
               <button
                 type="button"
@@ -394,10 +410,10 @@ export const WorkspaceDetailsPage: React.FC = () => {
         </div>
 
         {/* Navigation Tabs */}
-        <div className="mt-6 flex border-b border-slate-200 text-sm font-medium">
+        <div className="mt-5 sm:mt-6 flex overflow-x-auto no-scrollbar border-b border-slate-200 text-sm font-medium -mx-1 px-1">
           <button
             onClick={() => setActiveTab('projects')}
-            className={`flex items-center gap-2 border-b-2 px-4 py-3 ${
+            className={`flex shrink-0 whitespace-nowrap items-center gap-2 border-b-2 px-3.5 sm:px-4 py-3 ${
               activeTab === 'projects'
                 ? 'border-indigo-600 text-indigo-600 font-semibold'
                 : 'border-transparent text-slate-500 hover:text-slate-800'
@@ -409,7 +425,7 @@ export const WorkspaceDetailsPage: React.FC = () => {
 
           <button
             onClick={() => setActiveTab('members')}
-            className={`flex items-center gap-2 border-b-2 px-4 py-3 ${
+            className={`flex shrink-0 whitespace-nowrap items-center gap-2 border-b-2 px-3.5 sm:px-4 py-3 ${
               activeTab === 'members'
                 ? 'border-indigo-600 text-indigo-600 font-semibold'
                 : 'border-transparent text-slate-500 hover:text-slate-800'
@@ -422,7 +438,7 @@ export const WorkspaceDetailsPage: React.FC = () => {
           {isAdmin && (
             <button
               onClick={() => setActiveTab('invitations')}
-              className={`flex items-center gap-2 border-b-2 px-4 py-3 ${
+              className={`flex shrink-0 whitespace-nowrap items-center gap-2 border-b-2 px-3.5 sm:px-4 py-3 ${
                 activeTab === 'invitations'
                   ? 'border-indigo-600 text-indigo-600 font-semibold'
                   : 'border-transparent text-slate-500 hover:text-slate-800'
@@ -436,7 +452,7 @@ export const WorkspaceDetailsPage: React.FC = () => {
           {isAdmin && (
             <button
               onClick={() => setActiveTab('analytics')}
-              className={`flex items-center gap-2 border-b-2 px-4 py-3 ${
+              className={`flex shrink-0 whitespace-nowrap items-center gap-2 border-b-2 px-3.5 sm:px-4 py-3 ${
                 activeTab === 'analytics'
                   ? 'border-indigo-600 text-indigo-600 font-semibold'
                   : 'border-transparent text-slate-500 hover:text-slate-800'
@@ -625,7 +641,7 @@ export const WorkspaceDetailsPage: React.FC = () => {
                         onClick={() => navigate(`/projects/${proj.id}`)}
                         className="group hover:bg-slate-50/80 transition-colors cursor-pointer"
                       >
-                        <td className="py-3.5 pl-5 pr-4 max-w-md">
+                        <td className="py-3.5 pl-3.5 pr-3 sm:pl-5 sm:pr-4 max-w-[200px] sm:max-w-md">
                           <div className="flex items-center gap-3 min-w-0">
                             <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-indigo-50 text-indigo-600">
                               <FolderKanban className="h-4 w-4" />
@@ -848,8 +864,8 @@ export const WorkspaceDetailsPage: React.FC = () => {
                       const isSelf = Boolean(currentUser && m.userId === currentUser.id);
                       return (
                         <tr key={m.id} className="hover:bg-slate-50/70 transition-colors">
-                          <td className="py-3.5 pl-5 pr-4">
-                            <div className="flex items-center gap-3 min-w-0">
+                          <td className="py-3.5 pl-3.5 pr-3 sm:pl-5 sm:pr-4">
+                            <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
                               <UserAvatar name={m.name} avatarUrl={m.avatarUrl} size="lg" />
                               <div className="min-w-0">
                                 <div className="flex items-center gap-2">
@@ -982,8 +998,8 @@ export const WorkspaceDetailsPage: React.FC = () => {
 
       {/* Create Project Modal */}
       {isProjectModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 backdrop-blur-xs p-4">
-          <div className="w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-2xl bg-white p-6 shadow-xl border border-slate-200">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 backdrop-blur-xs p-2.5 sm:p-4">
+          <div className="w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-2xl bg-white p-4 sm:p-6 shadow-xl border border-slate-200">
             <h3 className="text-lg font-bold text-slate-900">Create Project</h3>
             <form onSubmit={handleCreateProject} className="mt-4 space-y-4">
               <div>
@@ -1066,8 +1082,8 @@ export const WorkspaceDetailsPage: React.FC = () => {
 
       {/* Invite Member Modal */}
       {isInviteModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 backdrop-blur-xs p-4">
-          <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl border border-slate-200">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 backdrop-blur-xs p-2.5 sm:p-4">
+          <div className="w-full max-w-md max-h-[90vh] overflow-y-auto rounded-2xl bg-white p-4 sm:p-6 shadow-xl border border-slate-200">
             <h3 className="text-lg font-bold text-slate-900">Invite Workspace Member</h3>
             <form onSubmit={handleInvite} className="mt-4 space-y-4">
               <div>
