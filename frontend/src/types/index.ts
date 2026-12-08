@@ -180,3 +180,28 @@ export interface ProjectAnalytics {
   tasksByStatus: Record<string, number>;
   tasksByPriority: Record<TaskPriority, number>;
 }
+
+export interface AiChatMessage {
+  role: 'user' | 'assistant';
+  content: string;
+}
+
+export interface AiReference {
+  type: 'WORKSPACE' | 'PROJECT' | 'TASK';
+  id: string;
+  title: string;
+  subtitle: string;
+  url: string;
+}
+
+export interface AiQueryResponse {
+  answer: string;
+  references: AiReference[];
+  toolsUsed: string[];
+}
+
+export interface AiStatus {
+  enabled: boolean;
+  configured: boolean;
+  model: string;
+}

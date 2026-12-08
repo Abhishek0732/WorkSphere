@@ -112,4 +112,53 @@ public interface TaskRepository extends JpaRepository<Task, UUID> {
             + "AND UPPER(t.status) NOT IN ('DONE', 'CANCELLED') "
             + "AND t.dueDate < :now")
     long countOverdueForProject(@Param("projectId") UUID projectId, @Param("now") Instant now);
+
+    @Query(
+            value = "SELECT t FROM Task t "
+                    + "JOIN FETCH t.project p "
+                    + "JOIN FETCH p.workspace w "
+                    + "JOIN FETCH t.createdBy cb "
+                    + "LEFT JOIN FETCH t.stage s "
+                    + "LEFT JOIN FETCH t.assignee a "
+                    + "WHERE w.deleted = false AND p.deleted = false "
+                    + "AND EXISTS (SELECT 1 FROM WorkspaceMember wm WHERE wm.workspace = w AND wm.user.id = :userId) "
+                    + "AND (:workspaceId IS NULL OR w.id = :workspaceId) "
+                    + "AND (:projectId IS NULL OR p.id = :projectId) "
+                    + "AND (:assigneeId IS NULL OR a.id = :assigneeId) "
+                    + "AND (:status IS NULL OR LOWER(t.status) = LOWER(:status)) "
+                    + "AND (:priority IS NULL OR t.priority = :priority) "
+                    + "AND (:overdueCutoff IS NULL OR ((s IS NULL OR s.done = false) "
+                    + "     AND UPPER(t.status) NOT IN ('DONE', 'CANCELLED') "
+                    + "     AND t.dueDate IS NOT NULL AND t.dueDate < :overdueCutoff)) "
+                    + "AND (:search IS NULL OR LOWER(t.title) LIKE LOWER(CONCAT('%', :search, '%')) "
+                    + "     OR LOWER(COALESCE(t.description, '')) LIKE LOWER(CONCAT('%', :search, '%')) "
+                    + "     OR LOWER(p.name) LIKE LOWER(CONCAT('%', :search, '%')))",
+            countQuery = "SELECT COUNT(t) FROM Task t "
+                    + "JOIN t.project p "
+                    + "JOIN p.workspace w "
+                    + "LEFT JOIN t.stage s "
+                    + "LEFT JOIN t.assignee a "
+                    + "WHERE w.deleted = false AND p.deleted = false "
+                    + "AND EXISTS (SELECT 1 FROM WorkspaceMember wm WHERE wm.workspace = w AND wm.user.id = :userId) "
+                    + "AND (:workspaceId IS NULL OR w.id = :workspaceId) "
+                    + "AND (:projectId IS NULL OR p.id = :projectId) "
+                    + "AND (:assigneeId IS NULL OR a.id = :assigneeId) "
+                    + "AND (:status IS NULL OR LOWER(t.status) = LOWER(:status)) "
+                    + "AND (:priority IS NULL OR t.priority = :priority) "
+                    + "AND (:overdueCutoff IS NULL OR ((s IS NULL OR s.done = false) "
+                    + "     AND UPPER(t.status) NOT IN ('DONE', 'CANCELLED') "
+                    + "     AND t.dueDate IS NOT NULL AND t.dueDate < :overdueCutoff)) "
+                    + "AND (:search IS NULL OR LOWER(t.title) LIKE LOWER(CONCAT('%', :search, '%')) "
+                    + "     OR LOWER(COALESCE(t.description, '')) LIKE LOWER(CONCAT('%', :search, '%')) "
+                    + "     OR LOWER(p.name) LIKE LOWER(CONCAT('%', :search, '%')))"
+    )
+    Page<Task> findAllAccessibleByUserWithFilters(@Param("userId") UUID userId,
+                                                  @Param("workspaceId") UUID workspaceId,
+                                                  @Param("projectId") UUID projectId,
+                                                  @Param("assigneeId") UUID assigneeId,
+                                                  @Param("status") String status,
+                                                  @Param("priority") TaskPriority priority,
+                                                  @Param("overdueCutoff") Instant overdueCutoff,
+                                                  @Param("search") String search,
+                                                  Pageable pageable);
 }

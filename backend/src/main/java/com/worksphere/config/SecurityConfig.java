@@ -3,6 +3,7 @@ package com.worksphere.config;
 import com.worksphere.security.JwtAuthenticationFilter;
 import com.worksphere.security.RestAccessDeniedHandler;
 import com.worksphere.security.RestAuthenticationEntryPoint;
+import jakarta.servlet.DispatcherType;
 import java.util.Arrays;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
@@ -48,6 +49,7 @@ public class SecurityConfig {
                         .accessDeniedHandler(accessDeniedHandler)
                 )
                 .authorizeHttpRequests(auth -> auth
+                        .dispatcherTypeMatchers(DispatcherType.ASYNC, DispatcherType.ERROR).permitAll()
                         .requestMatchers(
                                 "/api/v1/auth/register",
                                 "/api/v1/auth/login",

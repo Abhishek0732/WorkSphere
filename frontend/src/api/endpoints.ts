@@ -1,5 +1,8 @@
-import { apiFetch } from './client';
+import { apiFetch, streamSsePost } from './client';
 import type {
+  AiChatMessage,
+  AiQueryResponse,
+  AiStatus,
   AuthResponse,
   Comment,
   Invitation,
@@ -260,4 +263,62 @@ export const analyticsApi = {
 
   getProjectAnalytics: (projectId: string) =>
     apiFetch<ProjectAnalytics>(`/projects/${projectId}/analytics`),
+};
+
+export const aiApi = {
+  status: () => apiFetch<AiStatus>('/ai/status'),
+
+  query: (body: {
+    question: string;
+    workspaceId?: string;
+    projectId?: string;
+    taskId?: string;
+    history?: AiChatMessage[];
+  }) =>
+    apiFetch<AiQueryResponse>('/ai/query', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+
+  queryStream: (
+    body: {
+      question: string;
+      workspaceId?: string;
+      projectId?: string;
+      taskId?: string;
+      history?: AiChatMessage[];
+    },
+    handlers: {
+      onStatus?: (message: string) => void;
+      onToken: (textChunk: string) => void;
+      onDone?: (payload: { references: AiQueryResponse['references']; toolsUsed: string[] }) => void;
+    },
+    signal?: AbortSignal
+  ) =>
+    streamSsePost(
+      '/ai/query/stream',
+      body,
+      {
+        onEvent: (event, data) => {
+          const payload = (data && typeof data === 'object' ? data : {}) as Record<string, unknown>;
+          if (event === 'status' && typeof payload.message === 'string') {
+            handlers.onStatus?.(payload.message);
+          } else if (event === 'token' && typeof payload.text === 'string') {
+            handlers.onToken(payload.text);
+          } else if (event === 'done') {
+            handlers.onDone?.({
+              references: Array.isArray(payload.references)
+                ? (payload.references as AiQueryResponse['references'])
+                : [],
+              toolsUsed: Array.isArray(payload.toolsUsed) ? (payload.toolsUsed as string[]) : [],
+            });
+          } else if (event === 'error') {
+            throw new Error(
+              typeof payload.message === 'string' ? payload.message : 'Unable to generate AI response.'
+            );
+          }
+        },
+      },
+      signal
+    ),
 };

@@ -26,3 +26,10 @@ app:
     allowed-origins: http://localhost:5173
   cookie:
     secure: false
+  ai:
+    enabled: true
+    api-key: test-gemini-key
+    model: gemini-2.5-flash
+    base-url: https://generativelanguage.googleapis.com/v1beta
+    max-tool-rounds: 5
+    timeout-ms: 5000

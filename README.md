@@ -19,13 +19,13 @@ Modern software teams often juggle multiple disjointed tools for project trackin
   - `PROJECT_MANAGER`: Project creation, timeline management, and task oversight.
   - `TEAM_MEMBER`: Task updates and collaboration.
 - **Secure Authentication**: Stateless JWT Bearer access tokens paired with cryptographically hashed opaque refresh tokens stored in secure `HttpOnly` cookies with automatic rotation and reuse detection.
-- **Interactive Kanban Board**: Workflow status transitions (`TODO` -> `IN_PROGRESS` -> `IN_REVIEW` -> `DONE`) with drag-and-drop or status selector.
+- **Interactive Kanban Board & Custom Stages**: Customizable project stages with column reordering, drag-and-drop transitions, board search/priority/assignee filters, and quick stage selectors.
 - **Concurrency & Lost-Update Prevention**: JPA `@Version` optimistic locking preventing silent overwrites during concurrent task updates.
-- **Task Discussions**: Threaded comments on individual tasks.
-- **Audit Trails**: Workspace-wide activity feeds logging key actions.
-- **Productivity Analytics**: Velocity, task completion rates, overdue metrics, and status/priority distribution charts.
-- **In-App Notification Center**: User notification feed with read/unread tracking.
-- **Database Migrations**: Flyway schema versioning ensuring reproducible database migrations.
+- **Rich Text Editing, Discussions & Media**: Markdown descriptions and threaded comments featuring `@mention` autocomplete + notifications, inline image/screenshot pasting with compression, live attachment previews, image downloads, and inline comment editing.
+- **WorkSphere AI Assistant (Gemini API + SSE)**: Context-aware floating AI drawer that streams answers in real time via Server-Sent Events using tenant-scoped read-only tool calling across workspaces, projects, tasks, comments, and analytics.
+- **Audit Trails & In-App Notifications**: Workspace activity feeds, real-time unread bell indicator, and user profile management with avatar uploads.
+- **Mobile-Friendly Responsive UI**: Slide-out navigation drawer on small screens, snap-scrolling Kanban columns, viewport-safe dropdowns, and a unified custom confirmation modal.
+- **Database Migrations**: Flyway schema versioning (`V1`–`V7`) ensuring reproducible database migrations.
 
 ---
 
@@ -34,7 +34,8 @@ Modern software teams often juggle multiple disjointed tools for project trackin
 | Layer | Technologies |
 |---|---|
 | **Backend** | Java 21, Spring Boot 3.4.5, Spring Security, Spring Data JPA, Hibernate |
-| **Database** | MySQL 8.x (InnoDB, UUID `CHAR(36)` Primary Keys), Flyway Migrations |
+| **AI Integration** | Google Gemini API (`gemini-2.5-flash`), Function Calling, Server-Sent Events (SSE) |
+| **Database** | MySQL 8.x (InnoDB, UUID `CHAR(36)` Primary Keys), Flyway Migrations (`V1`–`V7`) |
 | **Security** | JWT (io.jsonwebtoken JJWT 0.12.6), BCrypt Password Hashing, CORS, HttpOnly Cookies |
 | **API Documentation** | OpenAPI 3.0, Swagger UI (`springdoc-openapi`) |
 | **Testing** | JUnit 5, Mockito, Spring Security Test, H2 In-Memory DB (MySQL Mode) |
@@ -109,26 +110,29 @@ WorkSphere/
 │   │   ├── user/              # User entity, UserRepository
 │   │   ├── workspace/         # Workspaces, Members, Invitations
 │   │   ├── project/           # Projects, ProjectMembers
+│   │   ├── stage/             # Custom Kanban project stages
 │   │   ├── task/              # Tasks, Kanban, @Version Concurrency
-│   │   ├── comment/           # Task discussions
+│   │   ├── comment/           # Task discussions & @mention notifications
 │   │   ├── notification/      # Notifications
 │   │   ├── activity/          # Activity audit logs
-│   │   └── analytics/         # Workspace & Project analytics
+│   │   ├── analytics/         # Workspace & Project analytics
+│   │   └── ai/                # Gemini AI client, tenant-scoped tools & SSE controller
 │   ├── src/main/resources/
 │   │   ├── application.yml
-│   │   └── db/migration/      # Flyway SQL migrations (V1 to V4)
+│   │   └── db/migration/      # Flyway SQL migrations (V1 to V7)
 │   ├── src/test/java/         # JUnit & Mockito unit/integration test suites
 │   ├── pom.xml
 │   └── Dockerfile
 │
 ├── frontend/
 │   ├── src/
-│   │   ├── api/               # API client and endpoints
+│   │   ├── api/               # API client (JWT refresh, SSE stream) and endpoints
 │   │   ├── context/           # AuthContext (token handling, user state)
-│   │   ├── components/        # Layout, Navbar, Sidebar
-│   │   ├── features/          # Auth, Dashboard, Workspaces, Projects, Kanban, Tasks, Analytics
+│   │   ├── components/        # Layout, Navbar, Sidebar, ConfirmDialog, RichTextEditor, etc.
+│   │   ├── features/          # AI Assistant, Auth, Dashboard, Workspaces, Projects, Kanban, Tasks, Analytics, Profile
 │   │   ├── routes/            # ProtectedRoute, AppRoutes
 │   │   ├── types/             # TypeScript contract definitions
+│   │   ├── utils/             # Media download helpers
 │   │   └── App.tsx
 │   ├── package.json
 │   ├── vite.config.ts
@@ -159,6 +163,9 @@ Navigate to `backend` and run the Spring Boot application:
 
 ```bash
 cd backend
+
+# Optional: enable the WorkSphere AI Assistant via Gemini API
+export GEMINI_API_KEY="your-gemini-api-key"   # PowerShell: $env:GEMINI_API_KEY="your-gemini-api-key"
 
 # Execute unit and integration tests (using embedded H2 in MySQL mode)
 ./mvnw test
@@ -191,7 +198,7 @@ Open `http://localhost:5173` in your browser.
 
 ## 8. Docker Deployment
 
-To launch the full stack (MySQL, Redis, Spring Boot backend, and Nginx frontend) in containers:
+To launch the full stack (MySQL, Redis, Spring Boot backend, and Nginx frontend) in containers (optionally place `GEMINI_API_KEY=...` in a root `.env` file first):
 
 ```bash
 docker compose up --build -d
@@ -215,4 +222,5 @@ docker compose down
 - **JWT & Refresh Token Architecture**: Access tokens are short-lived (15 min) and held in client memory. Refresh tokens are cryptographically random opaque tokens stored as SHA-256 hashes in MySQL, rotated upon use, and transmitted via `HttpOnly`, `SameSite=Lax` cookies.
 - **Cross-Workspace Data Isolation**: Workspace boundaries are verified at the service layer via `WorkspaceAccessService.requireMembership()` before performing any read or write operation.
 - **Lost Update Prevention**: JPA `@Version` optimistic locking ensures concurrent edits to tasks fail fast with an HTTP 409 Conflict instead of silently overwriting teammate updates.
-- **Database Evolution**: Zero schema drifts via Flyway migrations with `ddl-auto: validate` in production.
+- **Database Evolution**: Zero schema drifts via Flyway migrations (`V1`–`V7`) with `ddl-auto: validate` in production.
+- **Tenant-Safe AI Tool Calling & SSE Streaming**: Instead of raw text-to-SQL, the Gemini assistant invokes read-only Spring tools bounded by `WorkspaceAccessService` and `SecurityUtils`, strips base64 images before prompting, and streams live status + tokens over `SseEmitter`.

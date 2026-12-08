@@ -118,3 +118,112 @@ export async function apiFetch<T>(endpoint: string, options: RequestOptions = {}
 
   return (data.data !== undefined ? data.data : data) as T;
 }
+
+export interface SseEventCallbacks {
+  onEvent: (event: string, data: unknown) => void;
+}
+
+export async function streamSsePost(
+  endpoint: string,
+  body: unknown,
+  callbacks: SseEventCallbacks,
+  signal?: AbortSignal
+): Promise<void> {
+  const buildHeaders = (token: string | null): Record<string, string> => {
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      Accept: 'text/event-stream',
+    };
+    if (token) {
+      headers['Authorization'] = `Bearer ${token}`;
+    }
+    return headers;
+  };
+
+  const url = `${API_BASE_URL}${endpoint}`;
+  let response = await fetch(url, {
+    method: 'POST',
+    credentials: 'include',
+    headers: buildHeaders(activeAccessToken),
+    body: JSON.stringify(body),
+    signal,
+  });
+
+  if (response.status === 401 && !endpoint.startsWith('/auth/')) {
+    const newToken = await requestTokenRefresh();
+    if (newToken) {
+      response = await fetch(url, {
+        method: 'POST',
+        credentials: 'include',
+        headers: buildHeaders(newToken),
+        body: JSON.stringify(body),
+        signal,
+      });
+    }
+  }
+
+  if (!response.ok) {
+    const rawText = await response.text();
+    let msg = rawText || response.statusText || 'Request failed';
+    try {
+      const parsed = JSON.parse(rawText) as Record<string, unknown>;
+      if (typeof parsed.message === 'string') msg = parsed.message;
+      else if (typeof parsed.error === 'string') msg = parsed.error;
+    } catch {
+      // keep rawText
+    }
+    throw new Error(msg);
+  }
+
+  if (!response.body) {
+    throw new Error('Streaming is not supported by this browser.');
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder('utf-8');
+  let buffer = '';
+
+  const dispatchFrame = (frame: string) => {
+    if (!frame.trim()) return;
+    let eventName = 'message';
+    const dataLines: string[] = [];
+
+    for (const rawLine of frame.split(/\r?\n/)) {
+      if (rawLine.startsWith('event:')) {
+        eventName = rawLine.slice(6).trim();
+      } else if (rawLine.startsWith('data:')) {
+        dataLines.push(rawLine.slice(5).trimStart());
+      }
+    }
+
+    if (dataLines.length === 0) return;
+    const rawData = dataLines.join('\n');
+    try {
+      callbacks.onEvent(eventName, JSON.parse(rawData));
+    } catch {
+      callbacks.onEvent(eventName, rawData);
+    }
+  };
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) {
+      break;
+    }
+    buffer += decoder.decode(value, { stream: true });
+
+    let sepIdx = buffer.search(/\r?\n\r?\n/);
+    while (sepIdx !== -1) {
+      const frame = buffer.slice(0, sepIdx);
+      const matchLen = buffer.slice(sepIdx).startsWith('\r\n\r\n') ? 4 : 2;
+      buffer = buffer.slice(sepIdx + matchLen);
+      dispatchFrame(frame);
+      sepIdx = buffer.search(/\r?\n\r?\n/);
+    }
+  }
+
+  buffer += decoder.decode();
+  if (buffer.trim()) {
+    dispatchFrame(buffer);
+  }
+}
