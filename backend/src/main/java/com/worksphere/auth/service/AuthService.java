@@ -66,8 +66,8 @@ public class AuthService {
     @Autowired(required = false)
     private PasswordResetTokenRepository passwordResetTokenRepository;
 
-    @Value("${app.auth.expose-dev-reset-token:true}")
-    private boolean exposeDevResetToken = true;
+    @Value("${app.auth.expose-dev-reset-token:false}")
+    private boolean exposeDevResetToken = false;
 
     @Transactional
     public AuthResult register(RegisterRequest request) {
@@ -182,11 +182,10 @@ public class AuthService {
             }
             return trimmed;
         }
-        if (trimmed.length() <= MAX_AVATAR_HTTP_URL_LENGTH
-                && (trimmed.startsWith("https://") || trimmed.startsWith("http://"))) {
+        if (trimmed.length() <= MAX_AVATAR_HTTP_URL_LENGTH && trimmed.startsWith("https://")) {
             return trimmed;
         }
-        throw new BadRequestException("Invalid avatar URL format");
+        throw new BadRequestException("Avatar URL must use HTTPS or be a valid raster image under 350 KB");
     }
 
     @Transactional
@@ -201,6 +200,7 @@ public class AuthService {
         }
         user.setPassword(passwordEncoder.encode(request.newPassword()));
         userRepository.save(user);
+        refreshTokenRepository.revokeAllByUserId(user.getId());
     }
 
     @Transactional

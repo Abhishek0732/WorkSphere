@@ -1,6 +1,7 @@
 package com.worksphere.task.controller;
 
 import com.worksphere.common.dto.ApiResponse;
+import com.worksphere.common.service.RateLimitService;
 import com.worksphere.security.SecurityUtils;
 import com.worksphere.task.dto.AddDependencyRequest;
 import com.worksphere.task.dto.AttachmentDto;
@@ -16,11 +17,14 @@ import com.worksphere.task.dto.UploadAttachmentRequest;
 import com.worksphere.task.entity.TaskAttachment;
 import com.worksphere.task.service.TaskCollaborationService;
 import jakarta.validation.Valid;
+import java.time.Duration;
 import java.util.Base64;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -40,7 +44,27 @@ import org.springframework.web.bind.annotation.RestController;
 @RequiredArgsConstructor
 public class TaskCollaborationController {
 
+    private static final Set<String> SAFE_DOWNLOAD_MIME_TYPES = Set.of(
+            "image/png",
+            "image/jpeg",
+            "image/jpg",
+            "image/webp",
+            "image/gif",
+            "application/pdf",
+            "text/plain",
+            "text/csv",
+            "application/json",
+            "application/zip",
+            "application/msword",
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            "application/vnd.ms-excel",
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    );
+
     private final TaskCollaborationService collaborationService;
+
+    @Autowired(required = false)
+    private RateLimitService rateLimitService;
 
     // ---- Subtasks ----
 
@@ -119,6 +143,14 @@ public class TaskCollaborationController {
             @PathVariable("id") UUID taskId,
             @Valid @RequestBody UploadAttachmentRequest request) {
         UUID userId = SecurityUtils.getCurrentUserId();
+        if (rateLimitService != null) {
+            rateLimitService.enforce(
+                    "upload:attachment:" + userId,
+                    20,
+                    Duration.ofMinutes(1),
+                    "Too many attachment uploads. Please wait a minute."
+            );
+        }
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(ApiResponse.ok("Attachment uploaded", collaborationService.uploadAttachment(taskId, request, userId)));
     }
@@ -128,17 +160,28 @@ public class TaskCollaborationController {
         UUID userId = SecurityUtils.getCurrentUserId();
         TaskAttachment attachment = collaborationService.downloadAttachment(attachmentId, userId);
         byte[] bytes = Base64.getDecoder().decode(attachment.getDataBase64());
-        MediaType mediaType;
-        try {
-            mediaType = MediaType.parseMediaType(attachment.getContentType());
-        } catch (Exception ex) {
-            mediaType = MediaType.APPLICATION_OCTET_STREAM;
-        }
+        MediaType mediaType = resolveSafeDownloadMediaType(attachment.getContentType());
         return ResponseEntity.ok()
                 .contentType(mediaType)
+                .header("X-Content-Type-Options", "nosniff")
                 .header(HttpHeaders.CONTENT_DISPOSITION,
                         "attachment; filename=\"" + attachment.getFileName().replace("\"", "_") + "\"")
                 .body(bytes);
+    }
+
+    private MediaType resolveSafeDownloadMediaType(String rawContentType) {
+        if (rawContentType == null) {
+            return MediaType.APPLICATION_OCTET_STREAM;
+        }
+        try {
+            MediaType parsed = MediaType.parseMediaType(rawContentType.trim());
+            String normalized = (parsed.getType() + "/" + parsed.getSubtype()).toLowerCase();
+            return SAFE_DOWNLOAD_MIME_TYPES.contains(normalized)
+                    ? MediaType.parseMediaType(normalized)
+                    : MediaType.APPLICATION_OCTET_STREAM;
+        } catch (Exception ex) {
+            return MediaType.APPLICATION_OCTET_STREAM;
+        }
     }
 
     @DeleteMapping("/attachments/{id}")

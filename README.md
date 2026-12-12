@@ -163,7 +163,7 @@ WorkSphere/
 │   ├── src/main/resources/
 │   │   ├── application.yml
 │   │   └── db/migration/      # Flyway SQL migrations (V1 to V9)
-│   ├── src/test/java/         # JUnit 5 & Mockito unit + integration tests (68 tests)
+│   ├── src/test/java/         # JUnit 5 & Mockito unit + integration tests (75 tests)
 │   ├── pom.xml
 │   └── Dockerfile
 │
@@ -235,7 +235,7 @@ cd backend
 # Optional: enable the WorkSphere AI Assistant via Gemini API
 export GEMINI_API_KEY="your-gemini-api-key"   # PowerShell: $env:GEMINI_API_KEY="your-gemini-api-key"
 
-# Run all backend unit & integration tests (68 tests on embedded H2 in MySQL mode)
+# Run all backend unit & integration tests (75 tests on embedded H2 in MySQL mode)
 ./mvnw test
 
 # Start the Spring Boot backend
@@ -289,4 +289,4 @@ docker compose down
 - **Cryptographically Hardened Auth & Sessions**: Strictly in-memory short-lived JWTs paired with cookie-only SHA-256 hashed refresh tokens, reuse detection, startup `JWT_SECRET` validation on non-`dev` profiles, Redis auth/AI rate limiting, and per-device session revocation.
 - **Horizontal-Ready Real-Time & Scalable Storage Trade-Offs**: Multi-node SSE fan-out via Redis Pub/Sub (`worksphere:events`); v1 media (attachments up to 2 MB, avatars, pasted screenshots) is intentionally stored in MySQL `MEDIUMTEXT` for self-contained deployment, with an S3/MinIO object-storage abstraction planned for high-volume scale.
 - **Code-Split Frontend & Confirmation-Gated AI**: Lazy-loaded React routes with modular board/workspace tabs and safe confirmation-gated Gemini AI proposal cards (`propose_create_task`, `propose_move_task_stage`).
-- **Schema Integrity & Future Verification Roadmap**: Flyway (`V1`–`V9`) with Hibernate `ddl-auto: validate` verified by 68 JUnit/Mockito/Spring integration tests on H2 `MODE=MySQL`; MySQL Testcontainers integration tests and Playwright E2E flows remain the next testing milestone.
+- **Schema Integrity & Future Verification Roadmap**: Flyway (`V1`–`V9`) with Hibernate `ddl-auto: validate` verified by 75 JUnit/Mockito/Spring integration tests on H2 `MODE=MySQL`; MySQL Testcontainers integration tests and Playwright E2E flows remain the next testing milestone.

@@ -10,9 +10,11 @@ import com.worksphere.ai.service.AiChatService;
 import com.worksphere.ai.service.AiChatService.AiStreamCallbacks;
 import com.worksphere.ai.service.AiChatService.PreparedQueryContext;
 import com.worksphere.common.dto.ApiResponse;
+import com.worksphere.common.service.RateLimitService;
 import com.worksphere.security.SecurityUtils;
 import jakarta.validation.Valid;
 import java.io.IOException;
+import java.time.Duration;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -21,6 +23,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.CacheControl;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -45,6 +48,9 @@ public class AiController {
     private static final long STREAM_TIMEOUT_MS = 120_000L;
 
     private final AiChatService aiChatService;
+
+    @Autowired(required = false)
+    private RateLimitService rateLimitService;
 
     @GetMapping("/status")
     public ResponseEntity<ApiResponse<AiStatusResponse>> getStatus() {
@@ -74,7 +80,16 @@ public class AiController {
     @PostMapping("/actions/execute")
     public ResponseEntity<ApiResponse<Map<String, Object>>> executeAction(
             @Valid @RequestBody AiExecuteActionRequest request) {
-        Map<String, Object> result = aiChatService.executeProposedAction(request, SecurityUtils.getCurrentUserId());
+        UUID userId = SecurityUtils.getCurrentUserId();
+        if (rateLimitService != null) {
+            rateLimitService.enforce(
+                    "ai:action:" + userId,
+                    20,
+                    Duration.ofMinutes(1),
+                    "Too many AI actions executed. Please wait a moment."
+            );
+        }
+        Map<String, Object> result = aiChatService.executeProposedAction(request, userId);
         return ResponseEntity.ok(ApiResponse.ok(
                 String.valueOf(result.getOrDefault("message", "Action executed")),
                 result

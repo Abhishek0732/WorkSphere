@@ -11,13 +11,16 @@ import com.worksphere.auth.dto.SessionResponse;
 import com.worksphere.auth.dto.UpdateProfileRequest;
 import com.worksphere.auth.service.AuthService;
 import com.worksphere.common.dto.ApiResponse;
+import com.worksphere.common.exception.ForbiddenException;
 import com.worksphere.common.service.RateLimitService;
 import com.worksphere.security.JwtService;
 import com.worksphere.security.SecurityUtils;
 import com.worksphere.user.dto.UserResponse;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
+import java.net.URI;
 import java.time.Duration;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -57,6 +60,9 @@ public class AuthController {
     @Value("${app.cookie.secure:false}")
     private boolean cookieSecure;
 
+    @Value("${app.cors.allowed-origins:http://localhost:5173,http://localhost:3000}")
+    private String allowedOrigins;
+
     @PostMapping("/register")
     public ResponseEntity<ApiResponse<AuthResponse>> register(
             @Valid @RequestBody RegisterRequest request,
@@ -89,10 +95,10 @@ public class AuthController {
                 "Too many login attempts from this network. Please wait a minute."
         );
         enforceAuthRateLimit(
-                "auth:login:email:" + emailKey,
-                10,
+                "auth:login:ip_email:" + ip + ":" + emailKey,
+                8,
                 Duration.ofMinutes(1),
-                "Too many login attempts for this account. Please wait a minute."
+                "Too many login attempts for this account from your network. Please wait a minute."
         );
         AuthResult result = authService.login(request);
         ResponseCookie cookie = buildRefreshCookie(result.refreshToken(),
@@ -105,7 +111,15 @@ public class AuthController {
 
     @PostMapping("/refresh")
     public ResponseEntity<ApiResponse<AuthResponse>> refresh(
-            @CookieValue(name = REFRESH_COOKIE_NAME, required = false) String cookieToken) {
+            @CookieValue(name = REFRESH_COOKIE_NAME, required = false) String cookieToken,
+            HttpServletRequest httpRequest) {
+        verifyBrowserOriginIfPresent(httpRequest);
+        enforceAuthRateLimit(
+                "auth:refresh:" + extractClientIp(httpRequest),
+                30,
+                Duration.ofMinutes(1),
+                "Too many session refresh requests. Please wait a moment."
+        );
         String rawToken = resolveCookieRefreshToken(cookieToken);
         AuthResult result = authService.refresh(rawToken);
         ResponseCookie cookie = buildRefreshCookie(result.refreshToken(),
@@ -118,7 +132,15 @@ public class AuthController {
 
     @PostMapping("/logout")
     public ResponseEntity<ApiResponse<Void>> logout(
-            @CookieValue(name = REFRESH_COOKIE_NAME, required = false) String cookieToken) {
+            @CookieValue(name = REFRESH_COOKIE_NAME, required = false) String cookieToken,
+            HttpServletRequest httpRequest) {
+        verifyBrowserOriginIfPresent(httpRequest);
+        enforceAuthRateLimit(
+                "auth:logout:" + extractClientIp(httpRequest),
+                30,
+                Duration.ofMinutes(1),
+                "Too many logout requests. Please wait a moment."
+        );
         String rawToken = resolveCookieRefreshToken(cookieToken);
         authService.logout(rawToken);
         ResponseCookie clearedCookie = buildRefreshCookie("", Duration.ZERO);
@@ -142,7 +164,14 @@ public class AuthController {
 
     @PutMapping("/password")
     public ResponseEntity<ApiResponse<Void>> changePassword(@Valid @RequestBody ChangePasswordRequest request) {
-        authService.changePassword(SecurityUtils.getCurrentUserId(), request);
+        UUID currentUserId = SecurityUtils.getCurrentUserId();
+        enforceAuthRateLimit(
+                "auth:change_pw:" + currentUserId,
+                10,
+                Duration.ofMinutes(5),
+                "Too many password change attempts. Please try again later."
+        );
+        authService.changePassword(currentUserId, request);
         return ResponseEntity.ok(ApiResponse.ok("Password updated successfully"));
     }
 
@@ -159,8 +188,8 @@ public class AuthController {
                 "Too many password reset requests. Please try again later."
         );
         enforceAuthRateLimit(
-                "auth:forgot:email:" + emailKey,
-                5,
+                "auth:forgot:ip_email:" + ip + ":" + emailKey,
+                3,
                 Duration.ofMinutes(5),
                 "Too many password reset requests for this email. Please try again later."
         );
@@ -169,7 +198,15 @@ public class AuthController {
     }
 
     @PostMapping("/reset-password")
-    public ResponseEntity<ApiResponse<Void>> resetPassword(@Valid @RequestBody ResetPasswordRequest request) {
+    public ResponseEntity<ApiResponse<Void>> resetPassword(
+            @Valid @RequestBody ResetPasswordRequest request,
+            HttpServletRequest httpRequest) {
+        enforceAuthRateLimit(
+                "auth:reset:" + extractClientIp(httpRequest),
+                10,
+                Duration.ofMinutes(5),
+                "Too many password reset confirmation attempts. Please try again later."
+        );
         authService.resetPassword(request);
         return ResponseEntity.ok(ApiResponse.ok("Password has been reset successfully. Please sign in again."));
     }
@@ -211,12 +248,50 @@ public class AuthController {
         if (request == null) {
             return "unknown";
         }
-        String forwarded = request.getHeader("X-Forwarded-For");
-        if (StringUtils.hasText(forwarded)) {
-            int commaIdx = forwarded.indexOf(',');
-            return (commaIdx > 0 ? forwarded.substring(0, commaIdx) : forwarded).trim();
+        // Spring forward-headers-strategy=native resolves X-Forwarded-For from trusted proxies into getRemoteAddr().
+        return StringUtils.hasText(request.getRemoteAddr()) ? request.getRemoteAddr().trim() : "unknown";
+    }
+
+    private void verifyBrowserOriginIfPresent(HttpServletRequest request) {
+        if (request == null || !StringUtils.hasText(allowedOrigins)) {
+            return;
         }
-        return StringUtils.hasText(request.getRemoteAddr()) ? request.getRemoteAddr() : "unknown";
+        String candidate = request.getHeader(HttpHeaders.ORIGIN);
+        if (!StringUtils.hasText(candidate)) {
+            String referer = request.getHeader(HttpHeaders.REFERER);
+            if (!StringUtils.hasText(referer)) {
+                return;
+            }
+            try {
+                URI uri = URI.create(referer.trim());
+                if (uri.getScheme() == null || uri.getHost() == null) {
+                    throw new ForbiddenException("Invalid request origin");
+                }
+                candidate = uri.getScheme() + "://" + uri.getAuthority();
+            } catch (IllegalArgumentException ex) {
+                throw new ForbiddenException("Invalid request origin");
+            }
+        }
+        String normalized = candidate.trim().toLowerCase(Locale.ROOT);
+        List<String> patterns = Arrays.stream(allowedOrigins.split(","))
+                .map(s -> s.trim().toLowerCase(Locale.ROOT))
+                .filter(s -> !s.isEmpty())
+                .toList();
+        boolean allowed = patterns.stream().anyMatch(pattern -> matchesOriginPattern(normalized, pattern));
+        if (!allowed) {
+            throw new ForbiddenException("Cross-origin cookie request rejected");
+        }
+    }
+
+    private boolean matchesOriginPattern(String origin, String pattern) {
+        if ("*".equals(pattern) || origin.equals(pattern)) {
+            return true;
+        }
+        if (pattern.contains("*")) {
+            String regex = "^" + pattern.replace(".", "\\.").replace("*", "[^/]*") + "$";
+            return origin.matches(regex);
+        }
+        return false;
     }
 
     private ResponseCookie buildRefreshCookie(String token, Duration maxAge) {

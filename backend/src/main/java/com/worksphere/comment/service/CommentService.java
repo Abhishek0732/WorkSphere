@@ -14,6 +14,7 @@ import com.worksphere.common.exception.BadRequestException;
 import com.worksphere.common.exception.ForbiddenException;
 import com.worksphere.common.exception.ResourceNotFoundException;
 import com.worksphere.notification.service.NotificationService;
+import com.worksphere.project.service.ProjectWriteAccessService;
 import com.worksphere.realtime.service.RealtimeEventService;
 import com.worksphere.task.entity.Task;
 import com.worksphere.task.entity.TaskWatcher;
@@ -30,9 +31,11 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -45,7 +48,9 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 public class CommentService {
 
-    private static final Pattern MARKDOWN_IMAGE_PATTERN = Pattern.compile("!\\[[^\\]]*\\]\\([^)]*\\)");
+    private static final Pattern MARKDOWN_IMAGE_PATTERN = Pattern.compile("!\\[[^\\]]*\\]\\(([^)]*)\\)");
+    private static final Pattern SAFE_DATA_IMAGE_PATTERN =
+            Pattern.compile("^data:image/(png|jpeg|jpg|webp|gif);base64,.+$", Pattern.CASE_INSENSITIVE);
 
     private final CommentRepository commentRepository;
     private final TaskRepository taskRepository;
@@ -63,12 +68,14 @@ public class CommentService {
     private ActivityLogService activityLogService;
     @Autowired(required = false)
     private RealtimeEventService realtimeEventService;
+    @Autowired(required = false)
+    private ProjectWriteAccessService projectWriteAccessService;
 
     @Transactional
     public CommentResponse addComment(UUID taskId, CommentRequest request, UUID currentUserId) {
         Task task = taskRepository.findByIdWithDetails(taskId)
                 .orElseThrow(() -> new ResourceNotFoundException("Task not found"));
-        workspaceAccessService.requireMembership(task.getProject().getWorkspace().getId(), currentUserId);
+        requireCommentWriteAccess(task.getProject().getId(), task.getProject().getWorkspace().getId(), currentUserId);
 
         User author = userRepository.findById(currentUserId)
                 .orElseThrow(() -> new ResourceNotFoundException("User not found"));
@@ -83,6 +90,7 @@ public class CommentService {
         }
 
         String content = request.content().trim();
+        validateSafeMarkdownImages(content);
         Comment comment = Comment.builder()
                 .task(task)
                 .author(author)
@@ -133,12 +141,15 @@ public class CommentService {
         Comment comment = commentRepository.findByIdWithDetails(commentId)
                 .orElseThrow(() -> new ResourceNotFoundException("Comment not found"));
 
+        Task commentTask = comment.getTask();
+        requireCommentWriteAccess(commentTask.getProject().getId(), commentTask.getProject().getWorkspace().getId(), currentUserId);
         if (!comment.getAuthor().getId().equals(currentUserId)) {
             throw new ForbiddenException("You can only edit your own comments");
         }
 
         String previousContent = comment.getContent();
         String newContent = request.content().trim();
+        validateSafeMarkdownImages(newContent);
         comment.setContent(newContent);
         Comment saved = commentRepository.save(comment);
 
@@ -157,7 +168,7 @@ public class CommentService {
                 .orElseThrow(() -> new ResourceNotFoundException("Comment not found"));
 
         UUID workspaceId = comment.getTask().getProject().getWorkspace().getId();
-        WorkspaceMember member = workspaceAccessService.requireMembership(workspaceId, currentUserId);
+        WorkspaceMember member = requireCommentWriteAccess(comment.getTask().getProject().getId(), workspaceId, currentUserId);
 
         boolean isAuthor = comment.getAuthor().getId().equals(currentUserId);
         boolean isWsAdmin = member.getRole() == Role.WORKSPACE_ADMIN;
@@ -173,7 +184,11 @@ public class CommentService {
     public List<ReactionSummaryDto> toggleReaction(UUID commentId, String emoji, UUID currentUserId) {
         Comment comment = commentRepository.findByIdWithDetails(commentId)
                 .orElseThrow(() -> new ResourceNotFoundException("Comment not found"));
-        workspaceAccessService.requireMembership(comment.getTask().getProject().getWorkspace().getId(), currentUserId);
+        requireCommentWriteAccess(
+                comment.getTask().getProject().getId(),
+                comment.getTask().getProject().getWorkspace().getId(),
+                currentUserId
+        );
 
         String trimmedEmoji = emoji.trim();
         if (reactionRepository != null) {
@@ -361,5 +376,32 @@ public class CommentService {
             return collapsed;
         }
         return collapsed.substring(0, 177) + "...";
+    }
+
+    private WorkspaceMember requireCommentWriteAccess(UUID projectId, UUID workspaceId, UUID currentUserId) {
+        if (projectWriteAccessService != null) {
+            return projectWriteAccessService.requireWriteAccess(projectId, workspaceId, currentUserId);
+        }
+        return workspaceAccessService.requireMembership(workspaceId, currentUserId);
+    }
+
+    private void validateSafeMarkdownImages(String content) {
+        if (content == null || !content.contains("![")) {
+            return;
+        }
+        Matcher matcher = MARKDOWN_IMAGE_PATTERN.matcher(content);
+        while (matcher.find()) {
+            String url = matcher.group(1) != null ? matcher.group(1).trim() : "";
+            if (url.isEmpty()) {
+                continue;
+            }
+            if (url.toLowerCase(Locale.ROOT).startsWith("data:")) {
+                if (!SAFE_DATA_IMAGE_PATTERN.matcher(url).matches()) {
+                    throw new BadRequestException("Only raster PNG, JPEG, WebP, or GIF images are allowed");
+                }
+            } else if (!url.startsWith("https://") && !url.startsWith("http://")) {
+                throw new BadRequestException("Comment image URLs must use HTTP(S) or safe raster image data");
+            }
+        }
     }
 }

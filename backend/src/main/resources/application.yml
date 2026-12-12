@@ -30,6 +30,7 @@ spring:
 
 server:
   port: ${SERVER_PORT:8080}
+  forward-headers-strategy: ${FORWARD_HEADERS_STRATEGY:native}
 
 app:
   jwt:
@@ -42,7 +43,9 @@ app:
   cookie:
     secure: ${COOKIE_SECURE:false}
   auth:
-    expose-dev-reset-token: ${DEV_EXPOSE_RESET_TOKEN:true}
+    expose-dev-reset-token: ${DEV_EXPOSE_RESET_TOKEN:false}
+  swagger:
+    public: ${SWAGGER_PUBLIC:true}
   redis:
     enabled: ${REDIS_ENABLED:true}
   ai:

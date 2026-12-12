@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { workspaceApi, projectApi } from '../../api/endpoints';
-import { InlinePagination } from '../../components/PaginationControls';
+import { GridToolbar } from '../../components/GridToolbar';
 import { ProjectsPageSkeleton } from '../../components/Skeletons';
 import { CustomSelect } from '../../components/TaskDetailControls';
 import { useConfirm } from '../../components/ConfirmDialog';
@@ -15,8 +15,6 @@ import {
   Building2,
   Pencil,
   Trash2,
-  Search,
-  X,
   ArrowUpDown,
   ArrowUp,
   ArrowDown,
@@ -187,105 +185,73 @@ export const ProjectsPage: React.FC = () => {
 
       {/* Search, Filter & Inline Pagination Toolbar */}
       {projects.length > 0 && (
-        <div className="shrink-0 rounded-2xl bg-white px-4 py-3 shadow-xs border border-slate-200 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-2.5 flex-1 min-w-0">
-            <div className="relative w-full sm:w-56 lg:w-64">
-              <Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => {
-                  setSearchQuery(e.target.value);
-                  setPage(0);
-                }}
-                placeholder="Search projects..."
-                className="w-full rounded-lg border border-slate-300 bg-white pl-9 pr-8 py-2 text-xs text-slate-900 focus:border-indigo-500 focus:outline-hidden"
-              />
-              {searchQuery && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSearchQuery('');
-                    setPage(0);
-                  }}
-                  className="absolute right-2.5 top-2.5 text-slate-400 hover:text-slate-600 cursor-pointer"
-                  title="Clear search"
-                >
-                  <X className="h-3.5 w-3.5" />
-                </button>
-              )}
-            </div>
-
-            {workspaces.length > 1 && (
-              <CustomSelect
-                value={selectedWorkspaceId}
-                onChange={(val) => {
-                  setSelectedWorkspaceId(val);
-                  setPage(0);
-                }}
-                options={[
-                  { value: '', label: 'All Workspaces' },
-                  ...workspaces.map((ws) => ({ value: ws.id, label: ws.name })),
-                ]}
-                minMenuWidth={220}
-                triggerClassName="px-3 py-2 text-xs font-semibold max-w-[180px]"
-              />
-            )}
-
-            <CustomSelect<ProjectStatus | ''>
-              value={selectedStatus}
+        <GridToolbar
+          searchValue={searchQuery}
+          onSearchChange={(val) => {
+            setSearchQuery(val);
+            setPage(0);
+          }}
+          searchPlaceholder="Search projects..."
+          hasFilters={hasActiveFilters}
+          onResetFilters={resetFilters}
+          pagination={{
+            page: safePage,
+            totalPages,
+            totalElements,
+            pageSize: PAGE_SIZE,
+            onPageChange: setPage,
+          }}
+        >
+          {workspaces.length > 1 && (
+            <CustomSelect
+              value={selectedWorkspaceId}
               onChange={(val) => {
-                setSelectedStatus(val);
+                setSelectedWorkspaceId(val);
                 setPage(0);
               }}
               options={[
-                { value: '', label: 'All Statuses' },
-                { value: 'PLANNED', label: 'Planned' },
-                { value: 'IN_PROGRESS', label: 'In Progress' },
-                { value: 'ON_HOLD', label: 'On Hold' },
-                { value: 'COMPLETED', label: 'Completed' },
-                { value: 'ARCHIVED', label: 'Archived' },
+                { value: '', label: 'All Workspaces' },
+                ...workspaces.map((ws) => ({ value: ws.id, label: ws.name })),
               ]}
-              minMenuWidth={165}
-              triggerClassName="px-3 py-2 text-xs font-semibold"
+              minMenuWidth={220}
+              triggerClassName="px-3 py-2 text-xs font-semibold max-w-[180px]"
             />
+          )}
 
-            {uniqueLeads.length > 0 && (
-              <CustomSelect
-                value={selectedLead}
-                onChange={(val) => {
-                  setSelectedLead(val);
-                  setPage(0);
-                }}
-                options={[
-                  { value: '', label: 'All Leads' },
-                  ...uniqueLeads.map((lead) => ({ value: lead, label: lead })),
-                ]}
-                minMenuWidth={195}
-                triggerClassName="px-3 py-2 text-xs font-semibold max-w-[170px]"
-              />
-            )}
-
-            {hasActiveFilters && (
-              <button
-                type="button"
-                onClick={resetFilters}
-                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer"
-              >
-                <X className="h-3.5 w-3.5" />
-                <span>Reset</span>
-              </button>
-            )}
-          </div>
-
-          <InlinePagination
-            page={safePage}
-            totalPages={totalPages}
-            totalElements={totalElements}
-            pageSize={PAGE_SIZE}
-            onPageChange={setPage}
+          <CustomSelect<ProjectStatus | ''>
+            value={selectedStatus}
+            onChange={(val) => {
+              setSelectedStatus(val);
+              setPage(0);
+            }}
+            options={[
+              { value: '', label: 'All Statuses' },
+              { value: 'PLANNED', label: 'Planned' },
+              { value: 'IN_PROGRESS', label: 'In Progress' },
+              { value: 'ON_HOLD', label: 'On Hold' },
+              { value: 'COMPLETED', label: 'Completed' },
+              { value: 'ARCHIVED', label: 'Archived' },
+            ]}
+            minMenuWidth={165}
+            triggerClassName="px-3 py-2 text-xs font-semibold"
           />
-        </div>
+
+          {uniqueLeads.length > 0 && (
+            <CustomSelect
+              value={selectedLead}
+              onChange={(val) => {
+                setSelectedLead(val);
+                setPage(0);
+              }}
+              options={[
+                { value: '', label: 'All Leads' },
+                ...uniqueLeads.map((lead) => ({ value: lead, label: lead })),
+              ]}
+              minMenuWidth={195}
+              triggerClassName="px-3 py-2 text-xs font-semibold max-w-[170px]"
+            />
+          )}
+        </GridToolbar>
       )}
 
       {projects.length === 0 ? (

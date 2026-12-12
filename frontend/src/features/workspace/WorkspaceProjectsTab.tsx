@@ -8,11 +8,9 @@ import {
   FolderKanban,
   Pencil,
   Plus,
-  Search,
   Trash2,
-  X,
 } from 'lucide-react';
-import { InlinePagination } from '../../components/PaginationControls';
+import { GridToolbar } from '../../components/GridToolbar';
 import { CustomSelect } from '../../components/TaskDetailControls';
 import { UserAvatar } from '../../components/UserAvatar';
 import { ProjectStatusBadge } from '../../components/ProjectStatusBadge';
@@ -83,83 +81,55 @@ export const WorkspaceProjectsTab: React.FC<WorkspaceProjectsTabProps> = ({
 
   return (
     <div className="flex flex-col gap-4 lg:flex-1 lg:min-h-0">
-      <div className="shrink-0 rounded-2xl bg-white px-4 py-3 shadow-xs border border-slate-200 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-2.5 flex-1 min-w-0">
-          <div className="relative w-full sm:w-64 lg:w-72">
-            <Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
-            <input
-              type="text"
-              value={projectSearchInput}
-              onChange={(e) => onProjectSearchChange(e.target.value)}
-              placeholder="Search projects..."
-              className="w-full rounded-lg border border-slate-300 bg-white pl-9 pr-8 py-2 text-xs text-slate-900 focus:border-indigo-500 focus:outline-hidden"
-            />
-            {projectSearchInput && (
-              <button
-                type="button"
-                onClick={() => onProjectSearchChange('')}
-                className="absolute right-2.5 top-2.5 text-slate-400 hover:text-slate-600 cursor-pointer"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            )}
-          </div>
+      <GridToolbar
+        searchValue={projectSearchInput}
+        onSearchChange={onProjectSearchChange}
+        searchPlaceholder="Search projects..."
+        hasFilters={hasFilters}
+        onResetFilters={onResetFilters}
+        pagination={{
+          page: projectPage,
+          totalPages: projectTotalPages,
+          totalElements: projectTotalElements,
+          pageSize,
+          onPageChange,
+        }}
+      >
+        <CustomSelect<ProjectStatus | ''>
+          value={projectStatusFilter}
+          onChange={onProjectStatusChange}
+          options={[
+            { value: '', label: 'All Statuses' },
+            { value: 'PLANNED', label: 'Planned' },
+            { value: 'IN_PROGRESS', label: 'In Progress' },
+            { value: 'ON_HOLD', label: 'On Hold' },
+            { value: 'COMPLETED', label: 'Completed' },
+            { value: 'ARCHIVED', label: 'Archived' },
+          ]}
+          align="left"
+          minMenuWidth={165}
+          triggerClassName="px-3 py-2 text-xs font-semibold"
+        />
 
-          <CustomSelect<ProjectStatus | ''>
-            value={projectStatusFilter}
-            onChange={onProjectStatusChange}
+        {members.length > 0 && (
+          <CustomSelect
+            value={projectLeadFilter}
+            onChange={onProjectLeadChange}
             options={[
-              { value: '', label: 'All Statuses' },
-              { value: 'PLANNED', label: 'Planned' },
-              { value: 'IN_PROGRESS', label: 'In Progress' },
-              { value: 'ON_HOLD', label: 'On Hold' },
-              { value: 'COMPLETED', label: 'Completed' },
-              { value: 'ARCHIVED', label: 'Archived' },
+              { value: '', label: 'All Team Leads' },
+              ...(currentUser
+                ? [{ value: currentUser.id, label: `Me (${currentUser.name})` }]
+                : []),
+              ...members
+                .filter((m) => !currentUser || m.userId !== currentUser.id)
+                .map((m) => ({ value: m.userId, label: m.name })),
             ]}
             align="left"
-            minMenuWidth={165}
-            triggerClassName="px-3 py-2 text-xs font-semibold"
+            minMenuWidth={200}
+            triggerClassName="px-3 py-2 text-xs font-semibold max-w-[180px]"
           />
-
-          {members.length > 0 && (
-            <CustomSelect
-              value={projectLeadFilter}
-              onChange={onProjectLeadChange}
-              options={[
-                { value: '', label: 'All Team Leads' },
-                ...(currentUser
-                  ? [{ value: currentUser.id, label: `Me (${currentUser.name})` }]
-                  : []),
-                ...members
-                  .filter((m) => !currentUser || m.userId !== currentUser.id)
-                  .map((m) => ({ value: m.userId, label: m.name })),
-              ]}
-              align="left"
-              minMenuWidth={200}
-              triggerClassName="px-3 py-2 text-xs font-semibold max-w-[180px]"
-            />
-          )}
-
-          {hasFilters && (
-            <button
-              type="button"
-              onClick={onResetFilters}
-              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer"
-            >
-              <X className="h-3.5 w-3.5" />
-              <span>Reset</span>
-            </button>
-          )}
-        </div>
-
-        <InlinePagination
-          page={projectPage}
-          totalPages={projectTotalPages}
-          totalElements={projectTotalElements}
-          pageSize={pageSize}
-          onPageChange={onPageChange}
-        />
-      </div>
+        )}
+      </GridToolbar>
 
       {projects.length === 0 ? (
         <div className="rounded-2xl border-2 border-dashed border-slate-200 p-12 text-center">

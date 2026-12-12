@@ -9,6 +9,7 @@ import com.worksphere.project.entity.Project;
 import com.worksphere.project.enums.ProjectMemberRole;
 import com.worksphere.project.repository.ProjectMemberRepository;
 import com.worksphere.project.service.ProjectService;
+import com.worksphere.project.service.ProjectWriteAccessService;
 import com.worksphere.realtime.service.RealtimeEventService;
 import com.worksphere.task.dto.AttachmentDto;
 import com.worksphere.task.dto.CreateLabelRequest;
@@ -81,6 +82,9 @@ public class TaskCollaborationService {
     @Autowired(required = false)
     private TaskDependencyRepository dependencyRepository;
 
+    @Autowired(required = false)
+    private ProjectWriteAccessService projectWriteAccessService;
+
     // ---- Subtasks ----
 
     @Transactional(readOnly = true)
@@ -94,7 +98,7 @@ public class TaskCollaborationService {
 
     @Transactional
     public SubtaskDto createSubtask(UUID taskId, CreateSubtaskRequest request, UUID currentUserId) {
-        Task task = requireAccessibleTask(taskId, currentUserId);
+        Task task = requireWritableTask(taskId, currentUserId);
         int nextPos = subtaskRepository.findMaxPositionByTaskId(taskId) + 1;
         TaskSubtask saved = subtaskRepository.save(TaskSubtask.builder()
                 .task(task)
@@ -113,7 +117,7 @@ public class TaskCollaborationService {
         TaskSubtask subtask = subtaskRepository.findByIdWithTask(subtaskId)
                 .orElseThrow(() -> new ResourceNotFoundException("Subtask not found"));
         Task task = subtask.getTask();
-        workspaceAccessService.requireMembership(task.getProject().getWorkspace().getId(), currentUserId);
+        requireProjectWriteAccess(task.getProject().getId(), task.getProject().getWorkspace().getId(), currentUserId);
 
         if (request.title() != null && !request.title().isBlank()) {
             subtask.setTitle(request.title().trim());
@@ -131,7 +135,7 @@ public class TaskCollaborationService {
         TaskSubtask subtask = subtaskRepository.findByIdWithTask(subtaskId)
                 .orElseThrow(() -> new ResourceNotFoundException("Subtask not found"));
         Task task = subtask.getTask();
-        workspaceAccessService.requireMembership(task.getProject().getWorkspace().getId(), currentUserId);
+        requireProjectWriteAccess(task.getProject().getId(), task.getProject().getWorkspace().getId(), currentUserId);
         subtaskRepository.delete(subtask);
         broadcast(task, "SUBTASK_UPDATED");
     }
@@ -151,7 +155,7 @@ public class TaskCollaborationService {
     @Transactional
     public LabelDto createProjectLabel(UUID projectId, CreateLabelRequest request, UUID currentUserId) {
         Project project = projectService.requireActiveProject(projectId);
-        workspaceAccessService.requireMembership(project.getWorkspace().getId(), currentUserId);
+        requireProjectWriteAccess(projectId, project.getWorkspace().getId(), currentUserId);
 
         String trimmed = request.name().trim();
         if (projectLabelRepository.existsByProjectIdAndNameIgnoreCase(projectId, trimmed)) {
@@ -170,13 +174,13 @@ public class TaskCollaborationService {
     public void deleteProjectLabel(UUID labelId, UUID currentUserId) {
         ProjectLabel label = projectLabelRepository.findByIdWithProject(labelId)
                 .orElseThrow(() -> new ResourceNotFoundException("Label not found"));
-        workspaceAccessService.requireMembership(label.getProject().getWorkspace().getId(), currentUserId);
+        requireProjectWriteAccess(label.getProject().getId(), label.getProject().getWorkspace().getId(), currentUserId);
         projectLabelRepository.delete(label);
     }
 
     @Transactional
     public List<LabelDto> updateTaskLabels(UUID taskId, UpdateTaskLabelsRequest request, UUID currentUserId) {
-        Task task = requireAccessibleTask(taskId, currentUserId);
+        Task task = requireWritableTask(taskId, currentUserId);
         UUID projectId = task.getProject().getId();
         UUID workspaceId = task.getProject().getWorkspace().getId();
 
@@ -223,7 +227,7 @@ public class TaskCollaborationService {
 
     @Transactional
     public AttachmentDto uploadAttachment(UUID taskId, UploadAttachmentRequest request, UUID currentUserId) {
-        Task task = requireAccessibleTask(taskId, currentUserId);
+        Task task = requireWritableTask(taskId, currentUserId);
         User uploader = userRepository.findById(currentUserId)
                 .orElseThrow(() -> new ResourceNotFoundException("User not found"));
 
@@ -267,7 +271,7 @@ public class TaskCollaborationService {
                 .orElseThrow(() -> new ResourceNotFoundException("Attachment not found"));
         Task task = attachment.getTask();
         UUID workspaceId = task.getProject().getWorkspace().getId();
-        WorkspaceMember member = workspaceAccessService.requireMembership(workspaceId, currentUserId);
+        WorkspaceMember member = requireProjectWriteAccess(task.getProject().getId(), workspaceId, currentUserId);
 
         boolean isUploader = attachment.getUploadedBy().getId().equals(currentUserId);
         boolean isWsAdmin = member.getRole() == Role.WORKSPACE_ADMIN;
@@ -303,7 +307,7 @@ public class TaskCollaborationService {
 
     @Transactional
     public TaskResponse cloneTask(UUID taskId, UUID currentUserId) {
-        Task source = requireAccessibleTask(taskId, currentUserId);
+        Task source = requireWritableTask(taskId, currentUserId);
         User creator = userRepository.findById(currentUserId)
                 .orElseThrow(() -> new ResourceNotFoundException("User not found"));
 
@@ -383,7 +387,7 @@ public class TaskCollaborationService {
 
     @Transactional
     public TaskDependenciesResponse addDependency(UUID taskId, UUID dependsOnTaskId, UUID currentUserId) {
-        Task task = requireAccessibleTask(taskId, currentUserId);
+        Task task = requireWritableTask(taskId, currentUserId);
         if (taskId.equals(dependsOnTaskId)) {
             throw new BadRequestException("A task cannot depend on itself");
         }
@@ -412,7 +416,7 @@ public class TaskCollaborationService {
 
     @Transactional
     public TaskDependenciesResponse removeDependency(UUID taskId, UUID dependsOnTaskId, UUID currentUserId) {
-        Task task = requireAccessibleTask(taskId, currentUserId);
+        Task task = requireWritableTask(taskId, currentUserId);
         if (dependencyRepository != null) {
             dependencyRepository.deleteByTaskIdAndDependsOnTaskId(taskId, dependsOnTaskId);
         }
@@ -458,6 +462,20 @@ public class TaskCollaborationService {
                 .orElseThrow(() -> new ResourceNotFoundException("Task not found"));
         workspaceAccessService.requireMembership(task.getProject().getWorkspace().getId(), currentUserId);
         return task;
+    }
+
+    private Task requireWritableTask(UUID taskId, UUID currentUserId) {
+        Task task = taskRepository.findByIdWithDetails(taskId)
+                .orElseThrow(() -> new ResourceNotFoundException("Task not found"));
+        requireProjectWriteAccess(task.getProject().getId(), task.getProject().getWorkspace().getId(), currentUserId);
+        return task;
+    }
+
+    private WorkspaceMember requireProjectWriteAccess(UUID projectId, UUID workspaceId, UUID currentUserId) {
+        if (projectWriteAccessService != null) {
+            return projectWriteAccessService.requireWriteAccess(projectId, workspaceId, currentUserId);
+        }
+        return workspaceAccessService.requireMembership(workspaceId, currentUserId);
     }
 
     private void broadcast(Task task, String type) {

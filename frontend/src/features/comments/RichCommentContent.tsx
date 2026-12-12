@@ -23,6 +23,17 @@ interface RichCommentContentProps {
   members?: WorkspaceMember[];
 }
 
+const SAFE_DATA_IMAGE_SRC_RE = /^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/i;
+
+const isSafeImageSrc = (src: string): boolean => {
+  const trimmed = src.trim();
+  if (!trimmed) return false;
+  if (trimmed.toLowerCase().startsWith('data:')) {
+    return SAFE_DATA_IMAGE_SRC_RE.test(trimmed);
+  }
+  return trimmed.startsWith('https://') || trimmed.startsWith('http://');
+};
+
 export const RichCommentContent: React.FC<RichCommentContentProps> = ({ content, members = [] }) => {
   const [lightboxImage, setLightboxImage] = useState<{ src: string; alt: string } | null>(null);
 
@@ -114,6 +125,13 @@ export const RichCommentContent: React.FC<RichCommentContentProps> = ({ content,
         if (imageMatch) {
           const alt = imageMatch[1];
           const src = imageMatch[2];
+          if (!isSafeImageSrc(src)) {
+            return (
+              <p key={lIdx} className="text-[11px] italic text-slate-400">
+                [Blocked unsafe image source]
+              </p>
+            );
+          }
 
           return (
             <div key={lIdx} className="my-2 group relative inline-block max-w-full">

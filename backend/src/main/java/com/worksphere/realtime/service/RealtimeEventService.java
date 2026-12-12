@@ -29,6 +29,7 @@ public class RealtimeEventService {
 
     public static final String PUBSUB_CHANNEL = "worksphere:events";
     private static final long EMITTER_TIMEOUT_MS = 30 * 60_000L;
+    private static final int MAX_EMITTERS_PER_USER = 10;
 
     private final WorkspaceMemberRepository workspaceMemberRepository;
     private final Map<UUID, CopyOnWriteArrayList<SseEmitter>> emittersByUser = new ConcurrentHashMap<>();
@@ -46,7 +47,17 @@ public class RealtimeEventService {
         SseEmitter emitter = new SseEmitter(EMITTER_TIMEOUT_MS);
         CopyOnWriteArrayList<SseEmitter> list =
                 emittersByUser.computeIfAbsent(userId, k -> new CopyOnWriteArrayList<>());
-        list.add(emitter);
+        synchronized (list) {
+            while (list.size() >= MAX_EMITTERS_PER_USER) {
+                SseEmitter oldest = list.remove(0);
+                try {
+                    oldest.complete();
+                } catch (Exception ignored) {
+                    // ignore already completed emitter
+                }
+            }
+            list.add(emitter);
+        }
 
         Runnable cleanup = () -> removeEmitter(userId, emitter);
         emitter.onCompletion(cleanup);

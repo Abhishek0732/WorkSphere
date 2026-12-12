@@ -13,6 +13,7 @@ import com.worksphere.project.enums.ProjectMemberRole;
 import com.worksphere.project.repository.ProjectMemberRepository;
 import com.worksphere.project.repository.ProjectRepository;
 import com.worksphere.project.service.ProjectService;
+import com.worksphere.project.service.ProjectWriteAccessService;
 import com.worksphere.realtime.service.RealtimeEventService;
 import com.worksphere.stage.entity.ProjectStage;
 import com.worksphere.stage.repository.ProjectStageRepository;
@@ -88,11 +89,13 @@ public class TaskService {
     private ActivityLogService activityLogService;
     @Autowired(required = false)
     private RealtimeEventService realtimeEventService;
+    @Autowired(required = false)
+    private ProjectWriteAccessService projectWriteAccessService;
 
     @Transactional
     public TaskResponse createTask(UUID projectId, CreateTaskRequest request, UUID currentUserId) {
         Project project = projectService.requireActiveProject(projectId);
-        workspaceAccessService.requireMembership(project.getWorkspace().getId(), currentUserId);
+        requireTaskWriteAccess(projectId, project.getWorkspace().getId(), currentUserId);
 
         User creator = userRepository.findById(currentUserId)
                 .orElseThrow(() -> new ResourceNotFoundException("User not found"));
@@ -166,7 +169,7 @@ public class TaskService {
     @Transactional
     public TaskResponse updateTask(UUID taskId, UpdateTaskRequest request, UUID currentUserId) {
         Task task = requireTaskWithDetails(taskId);
-        workspaceAccessService.requireMembership(task.getProject().getWorkspace().getId(), currentUserId);
+        requireTaskWriteAccess(task.getProject().getId(), task.getProject().getWorkspace().getId(), currentUserId);
         checkVersionConflict(task, request.version());
 
         String previousTitle = task.getTitle();
@@ -212,7 +215,7 @@ public class TaskService {
     @Transactional
     public TaskResponse updateStatus(UUID taskId, UpdateTaskStatusRequest request, UUID currentUserId) {
         Task task = requireTaskWithDetails(taskId);
-        workspaceAccessService.requireMembership(task.getProject().getWorkspace().getId(), currentUserId);
+        requireTaskWriteAccess(task.getProject().getId(), task.getProject().getWorkspace().getId(), currentUserId);
         checkVersionConflict(task, request.version());
 
         UUID previousStageId = task.getStage() != null ? task.getStage().getId() : null;
@@ -253,7 +256,7 @@ public class TaskService {
     @Transactional
     public void reorderTasks(UUID projectId, ReorderTasksRequest request, UUID currentUserId) {
         Project project = projectService.requireActiveProject(projectId);
-        workspaceAccessService.requireMembership(project.getWorkspace().getId(), currentUserId);
+        requireTaskWriteAccess(projectId, project.getWorkspace().getId(), currentUserId);
         requireStageInProject(projectId, request.stageId());
 
         List<Task> stageTasks = taskRepository.findActiveByProjectIdAndStageIdOrdered(projectId, request.stageId());
@@ -292,7 +295,7 @@ public class TaskService {
     @Transactional
     public TaskResponse assignTask(UUID taskId, AssignTaskRequest request, UUID currentUserId) {
         Task task = requireTaskWithDetails(taskId);
-        workspaceAccessService.requireMembership(task.getProject().getWorkspace().getId(), currentUserId);
+        requireTaskWriteAccess(task.getProject().getId(), task.getProject().getWorkspace().getId(), currentUserId);
         checkVersionConflict(task, request.version());
 
         UUID previousAssigneeId = task.getAssignee() != null ? task.getAssignee().getId() : null;
@@ -689,6 +692,14 @@ public class TaskService {
     private void checkVersionConflict(Task task, Long requestVersion) {
         if (requestVersion != null && !Objects.equals(task.getVersion(), requestVersion)) {
             throw new ConflictException("Task has been updated by another user. Please refresh and try again.");
+        }
+    }
+
+    private void requireTaskWriteAccess(UUID projectId, UUID workspaceId, UUID currentUserId) {
+        if (projectWriteAccessService != null) {
+            projectWriteAccessService.requireWriteAccess(projectId, workspaceId, currentUserId);
+        } else {
+            workspaceAccessService.requireMembership(workspaceId, currentUserId);
         }
     }
 }

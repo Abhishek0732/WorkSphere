@@ -3,7 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { workspaceApi } from '../../api/endpoints';
 import { useAuth } from '../../context/AuthContext';
 import { WorkspacesGridSkeleton } from '../../components/Skeletons';
-import { InlinePagination } from '../../components/PaginationControls';
+import { GridToolbar } from '../../components/GridToolbar';
 import { CustomSelect } from '../../components/TaskDetailControls';
 import { useConfirm } from '../../components/ConfirmDialog';
 import { UserAvatar } from '../../components/UserAvatar';
@@ -14,8 +14,6 @@ import type { Role, Workspace } from '../../types';
 import {
   Building2,
   Plus,
-  Search,
-  X,
   Pencil,
   Trash2,
   ArrowUpDown,
@@ -173,75 +171,44 @@ export const WorkspacesPage: React.FC = () => {
 
       {/* Search, Role Filter & Inline Pagination */}
       {workspaces.length > 0 && (
-        <div className="shrink-0 rounded-2xl bg-white px-4 py-3 shadow-xs border border-slate-200 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-2.5 flex-1 min-w-0">
-            <div className="relative w-full sm:w-64 lg:w-72">
-              <Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => {
-                  setSearchQuery(e.target.value);
-                  setPage(0);
-                }}
-                placeholder="Search workspaces..."
-                className="w-full rounded-lg border border-slate-300 bg-white pl-9 pr-8 py-2 text-xs text-slate-900 focus:border-indigo-500 focus:outline-hidden"
-              />
-              {searchQuery && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSearchQuery('');
-                    setPage(0);
-                  }}
-                  className="absolute right-2.5 top-2.5 text-slate-400 hover:text-slate-600 cursor-pointer"
-                >
-                  <X className="h-3.5 w-3.5" />
-                </button>
-              )}
-            </div>
-
-            <CustomSelect<Role | ''>
-              value={roleFilter}
-              onChange={(val) => {
-                setRoleFilter(val);
-                setPage(0);
-              }}
-              options={[
-                { value: '', label: 'All Roles' },
-                { value: 'WORKSPACE_ADMIN', label: 'Workspace Admin' },
-                { value: 'PROJECT_MANAGER', label: 'Project Manager' },
-                { value: 'TEAM_MEMBER', label: 'Team Member' },
-              ]}
-              align="left"
-              minMenuWidth={185}
-              triggerClassName="px-3 py-2 text-xs font-semibold"
-            />
-
-            {hasActiveFilters && (
-              <button
-                type="button"
-                onClick={() => {
-                  setSearchQuery('');
-                  setRoleFilter('');
-                  setPage(0);
-                }}
-                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer"
-              >
-                <X className="h-3.5 w-3.5" />
-                <span>Reset</span>
-              </button>
-            )}
-          </div>
-
-          <InlinePagination
-            page={safePage}
-            totalPages={totalPages}
-            totalElements={totalElements}
-            pageSize={PAGE_SIZE}
-            onPageChange={setPage}
+        <GridToolbar
+          searchValue={searchQuery}
+          onSearchChange={(val) => {
+            setSearchQuery(val);
+            setPage(0);
+          }}
+          searchPlaceholder="Search workspaces..."
+          hasFilters={hasActiveFilters}
+          onResetFilters={() => {
+            setSearchQuery('');
+            setRoleFilter('');
+            setPage(0);
+          }}
+          pagination={{
+            page: safePage,
+            totalPages,
+            totalElements,
+            pageSize: PAGE_SIZE,
+            onPageChange: setPage,
+          }}
+        >
+          <CustomSelect<Role | ''>
+            value={roleFilter}
+            onChange={(val) => {
+              setRoleFilter(val);
+              setPage(0);
+            }}
+            options={[
+              { value: '', label: 'All Roles' },
+              { value: 'WORKSPACE_ADMIN', label: 'Workspace Admin' },
+              { value: 'PROJECT_MANAGER', label: 'Project Manager' },
+              { value: 'TEAM_MEMBER', label: 'Team Member' },
+            ]}
+            align="left"
+            minMenuWidth={185}
+            triggerClassName="px-3 py-2 text-xs font-semibold"
           />
-        </div>
+        </GridToolbar>
       )}
 
       {loading ? (

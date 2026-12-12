@@ -4,8 +4,9 @@ const MIME_EXTENSION_MAP: Record<string, string> = {
   'image/png': 'png',
   'image/webp': 'webp',
   'image/gif': 'gif',
-  'image/svg+xml': 'svg',
 };
+
+const SAFE_RASTER_DATA_IMAGE_RE = /^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/i;
 
 const resolveFilename = (rawName: string | undefined, mimeType?: string): string => {
   const cleaned = (rawName || 'attachment')
@@ -42,7 +43,10 @@ const triggerAnchorDownload = (href: string, filename: string, openInNewTab = fa
  * Downloads an attached data-URL or HTTP(S) media file with an appropriate filename and extension.
  */
 export const downloadMediaFile = async (src: string, preferredName?: string): Promise<void> => {
-  if (!src || (!src.startsWith('data:image/') && !src.startsWith('http://') && !src.startsWith('https://'))) {
+  if (
+    !src ||
+    (!SAFE_RASTER_DATA_IMAGE_RE.test(src) && !src.startsWith('http://') && !src.startsWith('https://'))
+  ) {
     return;
   }
 

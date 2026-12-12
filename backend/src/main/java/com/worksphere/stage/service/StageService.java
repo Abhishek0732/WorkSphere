@@ -7,6 +7,7 @@ import com.worksphere.common.exception.ConflictException;
 import com.worksphere.common.exception.ResourceNotFoundException;
 import com.worksphere.project.entity.Project;
 import com.worksphere.project.service.ProjectService;
+import com.worksphere.project.service.ProjectWriteAccessService;
 import com.worksphere.stage.dto.CreateStageRequest;
 import com.worksphere.stage.dto.ReorderStagesRequest;
 import com.worksphere.stage.dto.StageResponse;
@@ -36,6 +37,8 @@ public class StageService {
 
     @Autowired(required = false)
     private ActivityLogService activityLogService;
+    @Autowired(required = false)
+    private ProjectWriteAccessService projectWriteAccessService;
 
     @Transactional(readOnly = true)
     public List<StageResponse> listProjectStages(UUID projectId, UUID currentUserId) {
@@ -51,7 +54,7 @@ public class StageService {
     @Transactional
     public StageResponse createStage(UUID projectId, CreateStageRequest request, UUID currentUserId) {
         Project project = projectService.requireActiveProject(projectId);
-        workspaceAccessService.requireMembership(project.getWorkspace().getId(), currentUserId);
+        requireStageWriteAccess(projectId, project.getWorkspace().getId(), currentUserId);
 
         String trimmedName = request.name().trim();
         if (stageRepository.existsByProjectIdAndNameIgnoreCase(projectId, trimmedName)) {
@@ -85,7 +88,7 @@ public class StageService {
     public StageResponse updateStage(UUID stageId, UpdateStageRequest request, UUID currentUserId) {
         ProjectStage stage = stageRepository.findByIdWithProject(stageId)
                 .orElseThrow(() -> new ResourceNotFoundException("Stage not found"));
-        workspaceAccessService.requireMembership(stage.getProject().getWorkspace().getId(), currentUserId);
+        requireStageWriteAccess(stage.getProject().getId(), stage.getProject().getWorkspace().getId(), currentUserId);
 
         String trimmedName = request.name().trim();
         UUID projectId = stage.getProject().getId();
@@ -120,7 +123,7 @@ public class StageService {
     @Transactional
     public List<StageResponse> reorderStages(UUID projectId, ReorderStagesRequest request, UUID currentUserId) {
         Project project = projectService.requireActiveProject(projectId);
-        workspaceAccessService.requireMembership(project.getWorkspace().getId(), currentUserId);
+        requireStageWriteAccess(projectId, project.getWorkspace().getId(), currentUserId);
 
         List<ProjectStage> stages = stageRepository.findAllByProjectIdOrderByPositionAscCreatedAtAsc(projectId);
         Map<UUID, ProjectStage> stageMap = new HashMap<>();
@@ -149,7 +152,7 @@ public class StageService {
     public void deleteStage(UUID stageId, UUID currentUserId) {
         ProjectStage stage = stageRepository.findByIdWithProject(stageId)
                 .orElseThrow(() -> new ResourceNotFoundException("Stage not found"));
-        workspaceAccessService.requireMembership(stage.getProject().getWorkspace().getId(), currentUserId);
+        requireStageWriteAccess(stage.getProject().getId(), stage.getProject().getWorkspace().getId(), currentUserId);
 
         if (taskRepository.existsByStageId(stageId)) {
             throw new BadRequestException("Move or delete all tasks in this stage before deleting it");
@@ -169,6 +172,14 @@ public class StageService {
                     deletedProjectId,
                     "Deleted stage \"" + stageName + "\" from " + projectName
             );
+        }
+    }
+
+    private void requireStageWriteAccess(UUID projectId, UUID workspaceId, UUID currentUserId) {
+        if (projectWriteAccessService != null) {
+            projectWriteAccessService.requireWriteAccess(projectId, workspaceId, currentUserId);
+        } else {
+            workspaceAccessService.requireMembership(workspaceId, currentUserId);
         }
     }
 }

@@ -51,6 +51,7 @@ services:
       JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env before running docker compose}
       COOKIE_SECURE: ${COOKIE_SECURE:-false} # Set true behind HTTPS in production
       DEV_EXPOSE_RESET_TOKEN: ${DEV_EXPOSE_RESET_TOKEN:-false}
+      SWAGGER_PUBLIC: ${SWAGGER_PUBLIC:-false}
       REDIS_HOST: redis
       REDIS_PORT: 6379
       REDIS_ENABLED: "true"
