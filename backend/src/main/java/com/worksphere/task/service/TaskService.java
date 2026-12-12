@@ -1,5 +1,7 @@
 package com.worksphere.task.service;
 
+import com.worksphere.activity.dto.ActivityLogResponse;
+import com.worksphere.activity.service.ActivityLogService;
 import com.worksphere.common.dto.PagedResponse;
 import com.worksphere.common.exception.BadRequestException;
 import com.worksphere.common.exception.ConflictException;
@@ -9,18 +11,27 @@ import com.worksphere.notification.service.NotificationService;
 import com.worksphere.project.entity.Project;
 import com.worksphere.project.enums.ProjectMemberRole;
 import com.worksphere.project.repository.ProjectMemberRepository;
+import com.worksphere.project.repository.ProjectRepository;
 import com.worksphere.project.service.ProjectService;
+import com.worksphere.realtime.service.RealtimeEventService;
 import com.worksphere.stage.entity.ProjectStage;
 import com.worksphere.stage.repository.ProjectStageRepository;
 import com.worksphere.task.dto.AssignTaskRequest;
 import com.worksphere.task.dto.CreateTaskRequest;
+import com.worksphere.task.dto.LabelDto;
 import com.worksphere.task.dto.TaskResponse;
 import com.worksphere.task.dto.UpdateTaskRequest;
 import com.worksphere.task.dto.UpdateTaskStatusRequest;
 import com.worksphere.task.entity.Task;
+import com.worksphere.task.entity.TaskLabel;
+import com.worksphere.task.entity.TaskWatcher;
 import com.worksphere.task.enums.TaskPriority;
 import com.worksphere.task.mapper.TaskMapper;
+import com.worksphere.task.repository.TaskAttachmentRepository;
+import com.worksphere.task.repository.TaskLabelRepository;
 import com.worksphere.task.repository.TaskRepository;
+import com.worksphere.task.repository.TaskSubtaskRepository;
+import com.worksphere.task.repository.TaskWatcherRepository;
 import com.worksphere.user.entity.User;
 import com.worksphere.user.enums.Role;
 import com.worksphere.user.repository.UserRepository;
@@ -31,10 +42,15 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
@@ -54,6 +70,21 @@ public class TaskService {
     private final NotificationService notificationService;
     private final TaskMapper taskMapper;
 
+    @Autowired(required = false)
+    private ProjectRepository projectRepository;
+    @Autowired(required = false)
+    private TaskSubtaskRepository subtaskRepository;
+    @Autowired(required = false)
+    private TaskLabelRepository taskLabelRepository;
+    @Autowired(required = false)
+    private TaskAttachmentRepository attachmentRepository;
+    @Autowired(required = false)
+    private TaskWatcherRepository watcherRepository;
+    @Autowired(required = false)
+    private ActivityLogService activityLogService;
+    @Autowired(required = false)
+    private RealtimeEventService realtimeEventService;
+
     @Transactional
     public TaskResponse createTask(UUID projectId, CreateTaskRequest request, UUID currentUserId) {
         Project project = projectService.requireActiveProject(projectId);
@@ -69,16 +100,20 @@ public class TaskService {
             assignee = validateAndGetAssignee(project.getWorkspace().getId(), request.assigneeId());
         }
 
+        String taskKey = allocateTaskKey(project);
+
         Task task = Task.builder()
                 .project(project)
                 .stage(stage)
                 .createdBy(creator)
                 .assignee(assignee)
                 .title(request.title().trim())
+                .taskKey(taskKey)
                 .description(request.description() != null ? request.description().trim() : null)
                 .status(stage.getName())
                 .priority(request.priority() != null ? request.priority() : TaskPriority.MEDIUM)
                 .dueDate(request.dueDate())
+                .dueReminderSent(false)
                 .version(0L)
                 .build();
 
@@ -92,7 +127,12 @@ public class TaskService {
                     saved.getId()
             );
         }
-        return taskMapper.toResponse(saved);
+
+        recordTaskActivity(saved, creator.getId(), "CREATED_TASK",
+                "Created task \"" + saved.getTitle() + "\" in " + saved.getStatus());
+        broadcastBoardUpdate(project.getWorkspace().getId(), projectId, saved.getId(), "TASK_CREATED");
+
+        return enrichSingle(saved, currentUserId);
     }
 
     @Transactional(readOnly = true)
@@ -105,16 +145,15 @@ public class TaskService {
         workspaceAccessService.requireMembership(project.getWorkspace().getId(), currentUserId);
 
         String normalizedStatus = (status != null && !status.isBlank()) ? status.trim() : null;
-        Page<TaskResponse> page = taskRepository.findAllByProjectIdAndFilters(projectId, normalizedStatus, priority, pageable)
-                .map(taskMapper::toResponse);
-        return PagedResponse.from(page);
+        Page<Task> entityPage = taskRepository.findAllByProjectIdAndFilters(projectId, normalizedStatus, priority, pageable);
+        return enrichPage(entityPage, currentUserId);
     }
 
     @Transactional(readOnly = true)
     public TaskResponse getTask(UUID taskId, UUID currentUserId) {
         Task task = requireTaskWithDetails(taskId);
         workspaceAccessService.requireMembership(task.getProject().getWorkspace().getId(), currentUserId);
-        return taskMapper.toResponse(task);
+        return enrichSingle(task, currentUserId);
     }
 
     @Transactional
@@ -133,6 +172,9 @@ public class TaskService {
         task.setTitle(request.title().trim());
         task.setDescription(request.description() != null ? request.description().trim() : null);
         task.setPriority(request.priority());
+        if (!Objects.equals(previousDueDate, request.dueDate())) {
+            task.setDueReminderSent(false);
+        }
         task.setDueDate(request.dueDate());
 
         UUID projectId = task.getProject().getId();
@@ -149,9 +191,15 @@ public class TaskService {
         }
 
         Task saved = taskRepository.saveAndFlush(task);
-        notifyAssigneeOnTaskUpdate(saved, currentUserId, previousTitle, previousDescription,
+        List<String> changes = collectChanges(saved, previousTitle, previousDescription,
                 previousPriority, previousDueDate, previousStageId, previousStatus);
-        return taskMapper.toResponse(saved);
+        if (!changes.isEmpty()) {
+            recordTaskActivity(saved, currentUserId, "UPDATED_TASK", String.join(" • ", changes));
+        }
+        notifyStakeholdersOnTaskUpdate(saved, currentUserId, previousStageId, previousStatus, changes);
+        broadcastBoardUpdate(saved.getProject().getWorkspace().getId(), projectId, saved.getId(), "TASK_UPDATED");
+
+        return enrichSingle(saved, currentUserId);
     }
 
     @Transactional
@@ -178,8 +226,15 @@ public class TaskService {
         }
 
         Task saved = taskRepository.saveAndFlush(task);
+        if (!Objects.equals(previousStageId, saved.getStage() != null ? saved.getStage().getId() : null)
+                || !Objects.equals(previousStatus, saved.getStatus())) {
+            recordTaskActivity(saved, currentUserId, "MOVED_TASK",
+                    "Moved stage from " + previousStatus + " to " + saved.getStatus());
+        }
         notifyAssigneeOnStageChange(saved, currentUserId, previousStageId, previousStatus);
-        return taskMapper.toResponse(saved);
+        broadcastBoardUpdate(saved.getProject().getWorkspace().getId(), projectId, saved.getId(), "TASK_MOVED");
+
+        return enrichSingle(saved, currentUserId);
     }
 
     @Transactional
@@ -196,6 +251,10 @@ public class TaskService {
 
         task.setAssignee(assignee);
         Task saved = taskRepository.saveAndFlush(task);
+        if (!Objects.equals(previousAssigneeId, assignee != null ? assignee.getId() : null)) {
+            recordTaskActivity(saved, currentUserId, "ASSIGNED_TASK",
+                    assignee != null ? "Assigned to " + assignee.getName() : "Cleared task assignee");
+        }
         if (assignee != null
                 && !assignee.getId().equals(currentUserId)
                 && !assignee.getId().equals(previousAssigneeId)) {
@@ -208,18 +267,22 @@ public class TaskService {
                     saved.getId()
             );
         }
-        return taskMapper.toResponse(saved);
+        broadcastBoardUpdate(saved.getProject().getWorkspace().getId(), saved.getProject().getId(),
+                saved.getId(), "TASK_ASSIGNED");
+
+        return enrichSingle(saved, currentUserId);
     }
 
     @Transactional
     public void deleteTask(UUID taskId, UUID currentUserId) {
         Task task = requireTaskWithDetails(taskId);
         UUID workspaceId = task.getProject().getWorkspace().getId();
+        UUID projectId = task.getProject().getId();
         WorkspaceMember wsMember = workspaceAccessService.requireMembership(workspaceId, currentUserId);
 
         boolean isCreator = task.getCreatedBy().getId().equals(currentUserId);
         boolean isWsAdmin = wsMember.getRole() == Role.WORKSPACE_ADMIN;
-        boolean isProjManager = projectMemberRepository.findByProjectIdAndUserId(task.getProject().getId(), currentUserId)
+        boolean isProjManager = projectMemberRepository.findByProjectIdAndUserId(projectId, currentUserId)
                 .map(pm -> pm.getRole() == ProjectMemberRole.MANAGER)
                 .orElse(false);
 
@@ -227,7 +290,9 @@ public class TaskService {
             throw new ForbiddenException("Only the task creator, project manager, or workspace admin can delete this task");
         }
 
+        recordTaskActivity(task, currentUserId, "DELETED_TASK", "Deleted task \"" + task.getTitle() + "\"");
         taskRepository.delete(task);
+        broadcastBoardUpdate(workspaceId, projectId, taskId, "TASK_DELETED");
     }
 
     @Transactional(readOnly = true)
@@ -238,10 +303,114 @@ public class TaskService {
                                                    Pageable pageable) {
         String normalizedStatus = (status != null && !status.isBlank()) ? status.trim() : null;
         String normalizedSearch = (search != null && !search.isBlank()) ? search.trim() : null;
-        Page<TaskResponse> page = taskRepository
-                .findAllByAssigneeIdAndFilters(currentUserId, normalizedStatus, priority, normalizedSearch, pageable)
-                .map(taskMapper::toResponse);
-        return PagedResponse.from(page);
+        Page<Task> entityPage = taskRepository.findAllByAssigneeIdAndFilters(
+                currentUserId, normalizedStatus, priority, normalizedSearch, pageable);
+        return enrichPage(entityPage, currentUserId);
+    }
+
+    @Transactional(readOnly = true)
+    public PagedResponse<ActivityLogResponse> listTaskActivities(UUID taskId,
+                                                                 UUID currentUserId,
+                                                                 Pageable pageable) {
+        Task task = requireTaskWithDetails(taskId);
+        UUID workspaceId = task.getProject().getWorkspace().getId();
+        if (activityLogService == null) {
+            workspaceAccessService.requireMembership(workspaceId, currentUserId);
+            return new PagedResponse<>(List.of(), pageable.getPageNumber(), pageable.getPageSize(), 0, 0, true);
+        }
+        return activityLogService.listEntityActivities(workspaceId, taskId, currentUserId, pageable);
+    }
+
+    public String allocateTaskKey(Project project) {
+        if (project == null) {
+            return null;
+        }
+        String prefix = (project.getProjectKey() != null && !project.getProjectKey().isBlank())
+                ? project.getProjectKey()
+                : Project.deriveProjectKey(project.getName());
+        int nextSeq = project.getTaskSeq() + 1;
+        project.setProjectKey(prefix);
+        project.setTaskSeq(nextSeq);
+        if (projectRepository != null) {
+            projectRepository.save(project);
+        }
+        return prefix + "-" + nextSeq;
+    }
+
+    public TaskResponse enrichSingle(Task task, UUID currentUserId) {
+        return enrichList(List.of(task), currentUserId).get(0);
+    }
+
+    private PagedResponse<TaskResponse> enrichPage(Page<Task> page, UUID currentUserId) {
+        if (page.isEmpty()) {
+            return PagedResponse.from(page.map(taskMapper::toResponse));
+        }
+        List<TaskResponse> enriched = enrichList(page.getContent(), currentUserId);
+        return new PagedResponse<>(
+                enriched,
+                page.getNumber(),
+                page.getSize(),
+                page.getTotalElements(),
+                page.getTotalPages(),
+                page.isLast()
+        );
+    }
+
+    private List<TaskResponse> enrichList(List<Task> tasks, UUID currentUserId) {
+        if (tasks.isEmpty()) {
+            return List.of();
+        }
+        List<UUID> taskIds = tasks.stream().map(Task::getId).toList();
+
+        Map<UUID, long[]> subtaskStats = new HashMap<>();
+        if (subtaskRepository != null) {
+            for (Object[] row : subtaskRepository.countByTaskIds(taskIds)) {
+                subtaskStats.put((UUID) row[0], new long[]{((Number) row[1]).longValue(), ((Number) row[2]).longValue()});
+            }
+        }
+
+        Map<UUID, List<LabelDto>> labelsByTask = new HashMap<>();
+        if (taskLabelRepository != null) {
+            for (TaskLabel tl : taskLabelRepository.findAllByTaskIdsWithLabel(taskIds)) {
+                labelsByTask.computeIfAbsent(tl.getTaskId(), k -> new ArrayList<>())
+                        .add(new LabelDto(
+                                tl.getLabel().getId(),
+                                tl.getLabel().getProject().getId(),
+                                tl.getLabel().getName(),
+                                tl.getLabel().getColor()
+                        ));
+            }
+        }
+
+        Map<UUID, Long> attachCounts = new HashMap<>();
+        if (attachmentRepository != null) {
+            for (Object[] row : attachmentRepository.countByTaskIds(taskIds)) {
+                attachCounts.put((UUID) row[0], ((Number) row[1]).longValue());
+            }
+        }
+
+        Map<UUID, Set<UUID>> watchersByTask = new HashMap<>();
+        if (watcherRepository != null) {
+            for (Object[] row : watcherRepository.findWatcherUserIdsByTaskIds(taskIds)) {
+                watchersByTask.computeIfAbsent((UUID) row[0], k -> new HashSet<>()).add((UUID) row[1]);
+            }
+        }
+
+        List<TaskResponse> result = new ArrayList<>(tasks.size());
+        for (Task task : tasks) {
+            long[] st = subtaskStats.getOrDefault(task.getId(), new long[]{0L, 0L});
+            Set<UUID> watchers = watchersByTask.getOrDefault(task.getId(), Set.of());
+            result.add(taskMapper.toResponse(
+                    task,
+                    st[0],
+                    st[1],
+                    attachCounts.getOrDefault(task.getId(), 0L),
+                    watchers.size(),
+                    currentUserId != null && watchers.contains(currentUserId),
+                    labelsByTask.getOrDefault(task.getId(), List.of())
+            ));
+        }
+        return result;
     }
 
     private ProjectStage resolveStageForCreate(UUID projectId, UUID stageId) {
@@ -274,38 +443,24 @@ public class TaskService {
     }
 
     private void notifyAssigneeOnStageChange(Task saved, UUID actorId, UUID previousStageId, String previousStatus) {
-        User assignee = saved.getAssignee();
-        if (assignee == null || assignee.getId().equals(actorId)) {
-            return;
-        }
         UUID currentStageId = saved.getStage() != null ? saved.getStage().getId() : null;
         if (Objects.equals(previousStageId, currentStageId) && Objects.equals(previousStatus, saved.getStatus())) {
             return;
         }
-
         String actorName = resolveActorName(actorId);
-        notificationService.sendNotification(
-                assignee,
-                actorName + " moved \"" + saved.getTitle() + "\" to " + saved.getStatus(),
-                "Stage: " + previousStatus + " \u2192 " + saved.getStatus() + " \u2022 Project: " + saved.getProject().getName(),
-                "TASK_STATUS_CHANGED",
-                saved.getId()
-        );
+        String title = actorName + " moved \"" + saved.getTitle() + "\" to " + saved.getStatus();
+        String msg = "Stage: " + previousStatus + " \u2192 " + saved.getStatus()
+                + " \u2022 Project: " + saved.getProject().getName();
+        notifyAssigneeAndWatchers(saved, actorId, title, msg, "TASK_STATUS_CHANGED");
     }
 
-    private void notifyAssigneeOnTaskUpdate(Task saved,
-                                            UUID actorId,
-                                            String previousTitle,
-                                            String previousDescription,
-                                            TaskPriority previousPriority,
-                                            Instant previousDueDate,
-                                            UUID previousStageId,
-                                            String previousStatus) {
-        User assignee = saved.getAssignee();
-        if (assignee == null || assignee.getId().equals(actorId)) {
-            return;
-        }
-
+    private List<String> collectChanges(Task saved,
+                                        String previousTitle,
+                                        String previousDescription,
+                                        TaskPriority previousPriority,
+                                        Instant previousDueDate,
+                                        UUID previousStageId,
+                                        String previousStatus) {
         List<String> changes = new ArrayList<>();
         UUID currentStageId = saved.getStage() != null ? saved.getStage().getId() : null;
         boolean stageChanged = !Objects.equals(previousStageId, currentStageId)
@@ -329,29 +484,76 @@ public class TaskService {
         if (!Objects.equals(previousDescription, saved.getDescription())) {
             changes.add("Description updated");
         }
+        return changes;
+    }
 
+    private void notifyStakeholdersOnTaskUpdate(Task saved,
+                                                UUID actorId,
+                                                UUID previousStageId,
+                                                String previousStatus,
+                                                List<String> changes) {
         if (changes.isEmpty()) {
             return;
         }
-
+        UUID currentStageId = saved.getStage() != null ? saved.getStage().getId() : null;
+        boolean stageChanged = !Objects.equals(previousStageId, currentStageId)
+                || !Objects.equals(previousStatus, saved.getStatus());
         String actorName = resolveActorName(actorId);
         boolean onlyStageChanged = stageChanged && changes.size() == 1;
         String title = onlyStageChanged
                 ? actorName + " moved \"" + saved.getTitle() + "\" to " + saved.getStatus()
                 : actorName + " updated \"" + saved.getTitle() + "\"";
         String type = onlyStageChanged ? "TASK_STATUS_CHANGED" : "TASK_UPDATED";
+        String msg = String.join(" \u2022 ", changes) + " \u2022 Project: " + saved.getProject().getName();
+        notifyAssigneeAndWatchers(saved, actorId, title, msg, type);
+    }
 
-        notificationService.sendNotification(
-                assignee,
-                title,
-                String.join(" \u2022 ", changes) + " \u2022 Project: " + saved.getProject().getName(),
-                type,
-                saved.getId()
-        );
+    private void notifyAssigneeAndWatchers(Task task, UUID actorId, String title, String message, String type) {
+        Set<UUID> notified = new HashSet<>();
+        if (actorId != null) {
+            notified.add(actorId);
+        }
+
+        User assignee = task.getAssignee();
+        if (assignee != null && notified.add(assignee.getId())) {
+            notificationService.sendNotification(assignee, title, message, type, task.getId());
+        }
+
+        if (watcherRepository != null) {
+            for (TaskWatcher watcher : watcherRepository.findAllByTaskIdWithUser(task.getId())) {
+                User watcherUser = watcher.getUser();
+                if (watcherUser != null && notified.add(watcherUser.getId())) {
+                    notificationService.sendNotification(watcherUser, title, message, "TASK_WATCHER", task.getId());
+                }
+            }
+        }
     }
 
     private String resolveActorName(UUID actorId) {
         return userRepository.findById(actorId).map(User::getName).orElse("A teammate");
+    }
+
+    private void recordTaskActivity(Task task, UUID actorId, String action, String details) {
+        if (activityLogService != null) {
+            activityLogService.recordByActorId(
+                    task.getProject().getWorkspace(),
+                    actorId,
+                    action,
+                    "TASK",
+                    task.getId(),
+                    details
+            );
+        }
+    }
+
+    private void broadcastBoardUpdate(UUID workspaceId, UUID projectId, UUID taskId, String eventType) {
+        if (realtimeEventService != null) {
+            realtimeEventService.sendToWorkspaceMembers(
+                    workspaceId,
+                    "board_updated",
+                    Map.of("type", eventType, "projectId", projectId, "taskId", taskId)
+            );
+        }
     }
 
     private void checkVersionConflict(Task task, Long requestVersion) {

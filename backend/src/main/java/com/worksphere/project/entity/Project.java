@@ -48,6 +48,13 @@ public class Project {
     @Column(nullable = false, length = 150)
     private String name;
 
+    @Column(name = "project_key", length = 12)
+    private String projectKey;
+
+    @Column(name = "task_seq", nullable = false)
+    @Builder.Default
+    private int taskSeq = 0;
+
     @Column(columnDefinition = "TEXT")
     private String description;
 
@@ -80,6 +87,33 @@ public class Project {
         if (status == null) {
             status = ProjectStatus.PLANNED;
         }
+        if (projectKey == null || projectKey.isBlank()) {
+            projectKey = deriveProjectKey(name);
+        }
+    }
+
+    public static String deriveProjectKey(String rawName) {
+        if (rawName == null || rawName.isBlank()) {
+            return "PRJ";
+        }
+        String[] words = rawName.trim().toUpperCase(java.util.Locale.ROOT).split("[^A-Z0-9]+");
+        StringBuilder initials = new StringBuilder();
+        for (String w : words) {
+            if (!w.isEmpty()) {
+                initials.append(w.charAt(0));
+            }
+            if (initials.length() >= 4) {
+                break;
+            }
+        }
+        if (initials.length() >= 2) {
+            return initials.toString();
+        }
+        String compact = rawName.toUpperCase(java.util.Locale.ROOT).replaceAll("[^A-Z0-9]", "");
+        if (compact.length() >= 3) {
+            return compact.substring(0, Math.min(4, compact.length()));
+        }
+        return compact.isEmpty() ? "PRJ" : compact;
     }
 
     @PreUpdate

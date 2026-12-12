@@ -1,15 +1,20 @@
 import React, { useEffect, useState } from 'react';
 import { useParams, Link, useNavigate } from 'react-router-dom';
-import { projectApi, stageApi, taskApi, workspaceApi } from '../../api/endpoints';
+import { labelApi, projectApi, stageApi, taskApi, workspaceApi } from '../../api/endpoints';
 import { useAuth } from '../../context/AuthContext';
 import { EditProjectModal } from './EditProjectModal';
+import { ProjectTeamModal } from './ProjectTeamModal';
+import { TaskExtrasPanel } from './TaskExtrasPanel';
+import { ProjectCalendarView, ProjectListView } from './ProjectViews';
 import { useDocumentTitle } from '../../hooks/useDocumentTitle';
 import { UserAvatar } from '../../components/UserAvatar';
 import { ProjectBoardSkeleton } from '../../components/Skeletons';
 import { AssigneeDropdown, CustomSelect } from '../../components/TaskDetailControls';
 import { useConfirm } from '../../components/ConfirmDialog';
 import type {
+  ActivityLogItem,
   Comment,
+  LabelItem,
   Project,
   ProjectStage,
   Task,
@@ -34,6 +39,16 @@ import {
   CheckCircle2,
   Search,
   Link2,
+  Users,
+  Eye,
+  EyeOff,
+  CopyPlus,
+  LayoutGrid,
+  List as ListIcon,
+  Calendar as CalendarIcon,
+  History,
+  Reply,
+  AlertTriangle,
 } from 'lucide-react';
 import { RichCommentEditor } from '../comments/RichCommentEditor';
 import { RichCommentContent, stripMarkdown } from '../comments/RichCommentContent';
@@ -64,6 +79,9 @@ export const ProjectDetailsPage: React.FC = () => {
   const [stages, setStages] = useState<ProjectStage[]>([]);
   const [tasks, setTasks] = useState<Task[]>([]);
   const [members, setMembers] = useState<WorkspaceMember[]>([]);
+  const [projectLabels, setProjectLabels] = useState<LabelItem[]>([]);
+  const [isTeamModalOpen, setIsTeamModalOpen] = useState(false);
+  const [viewMode, setViewMode] = useState<'board' | 'list' | 'calendar'>('board');
   const [loading, setLoading] = useState(true);
 
   // Stage creation & editing state
@@ -96,6 +114,10 @@ export const ProjectDetailsPage: React.FC = () => {
   );
   const [comments, setComments] = useState<Comment[]>([]);
   const [editingCommentId, setEditingCommentId] = useState<string | null>(null);
+  const [replyToComment, setReplyToComment] = useState<Comment | null>(null);
+  const [modalFeedTab, setModalFeedTab] = useState<'comments' | 'history'>('comments');
+  const [taskActivities, setTaskActivities] = useState<ActivityLogItem[]>([]);
+  const [loadingActivities, setLoadingActivities] = useState(false);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [copiedLink, setCopiedLink] = useState(false);
 
@@ -114,6 +136,9 @@ export const ProjectDetailsPage: React.FC = () => {
   const [boardSearch, setBoardSearch] = useState('');
   const [boardPriority, setBoardPriority] = useState<TaskPriority | ''>('');
   const [boardAssignee, setBoardAssignee] = useState('');
+  const [boardLabelId, setBoardLabelId] = useState('');
+  const [boardOverdueOnly, setBoardOverdueOnly] = useState(false);
+  const [boardHideDone, setBoardHideDone] = useState(false);
 
   const loadData = async (silent = false) => {
     if (!id) return;
@@ -135,14 +160,16 @@ export const ProjectDetailsPage: React.FC = () => {
         return allTasks;
       };
 
-      const [stageRes, allTasks, memRes] = await Promise.all([
+      const [stageRes, allTasks, memRes, labelsRes] = await Promise.all([
         stageApi.list(id),
         loadAllProjectTasks(),
         workspaceApi.listMembers(proj.workspaceId),
+        labelApi.listForProject(id).catch(() => []),
       ]);
       setStages(stageRes);
       setTasks(allTasks);
       setMembers(memRes.content);
+      setProjectLabels(labelsRes);
 
       setSelectedTask((prevSelected) => {
         if (!prevSelected) return null;
@@ -158,6 +185,14 @@ export const ProjectDetailsPage: React.FC = () => {
 
   useEffect(() => {
     loadData();
+  }, [id]);
+
+  useEffect(() => {
+    const handleBoardUpdated = () => {
+      loadData(true);
+    };
+    window.addEventListener('board:updated', handleBoardUpdated);
+    return () => window.removeEventListener('board:updated', handleBoardUpdated);
   }, [id]);
 
   const syncSelectedTask = (updated: Task) => {
@@ -462,6 +497,9 @@ export const ProjectDetailsPage: React.FC = () => {
     setIsEditingTitle(false);
     setIsEditingDesc(false);
     setEditingCommentId(null);
+    setReplyToComment(null);
+    setModalFeedTab('comments');
+    setTaskActivities([]);
     setCopiedLink(false);
     setErrorBanner(null);
     try {
@@ -542,11 +580,59 @@ export const ProjectDetailsPage: React.FC = () => {
   const handleAddComment = async (content: string) => {
     if (!selectedTask || !content.trim()) return;
     try {
-      await taskApi.addComment(selectedTask.id, content.trim());
+      await taskApi.addComment(selectedTask.id, content.trim(), replyToComment?.id ?? null);
+      setReplyToComment(null);
       const res = await taskApi.listComments(selectedTask.id);
       setComments(res.content);
     } catch (err: unknown) {
       alert(err instanceof Error ? err.message : 'Failed to add comment');
+    }
+  };
+
+  const handleToggleReaction = async (commentId: string, emoji: string) => {
+    try {
+      const updatedReactions = await taskApi.toggleCommentReaction(commentId, emoji);
+      setComments((prev) =>
+        prev.map((c) => (c.id === commentId ? { ...c, reactions: updatedReactions } : c))
+      );
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleToggleWatch = async () => {
+    if (!selectedTask) return;
+    try {
+      const updated = selectedTask.watching
+        ? await taskApi.unwatch(selectedTask.id)
+        : await taskApi.watch(selectedTask.id);
+      syncSelectedTask(updated);
+      setTasks((prev) => prev.map((t) => (t.id === updated.id ? updated : t)));
+    } catch (err: unknown) {
+      alert(err instanceof Error ? err.message : 'Failed to update watch status');
+    }
+  };
+
+  const handleCloneTask = async () => {
+    if (!selectedTask) return;
+    try {
+      const cloned = await taskApi.clone(selectedTask.id);
+      await loadData(true);
+      await openTaskDetails(cloned);
+    } catch (err: unknown) {
+      alert(err instanceof Error ? err.message : 'Failed to clone task');
+    }
+  };
+
+  const loadTaskActivities = async (targetTaskId: string) => {
+    try {
+      setLoadingActivities(true);
+      const res = await taskApi.listActivities(targetTaskId, 0, 50);
+      setTaskActivities(res.content);
+    } catch {
+      setTaskActivities([]);
+    } finally {
+      setLoadingActivities(false);
     }
   };
 
@@ -605,14 +691,22 @@ export const ProjectDetailsPage: React.FC = () => {
     if (boardPriority && t.priority !== boardPriority) return false;
     if (boardAssignee === 'UNASSIGNED' && t.assigneeId) return false;
     if (boardAssignee && boardAssignee !== 'UNASSIGNED' && t.assigneeId !== boardAssignee) return false;
+    if (boardLabelId && !(t.labels || []).some((l) => l.id === boardLabelId)) return false;
+    if (boardHideDone && t.stageDone) return false;
+    if (boardOverdueOnly) {
+      const overdue = Boolean(t.dueDate && !t.stageDone && new Date(t.dueDate).getTime() < Date.now());
+      if (!overdue) return false;
+    }
     if (boardQ) {
-      const hay = `${t.title} ${t.description || ''} ${t.assigneeName || ''}`.toLowerCase();
+      const hay = `${t.taskKey || ''} ${t.title} ${t.description || ''} ${t.assigneeName || ''}`.toLowerCase();
       if (!hay.includes(boardQ)) return false;
     }
     return true;
   });
 
-  const hasBoardFilters = Boolean(boardSearch || boardPriority || boardAssignee);
+  const hasBoardFilters = Boolean(
+    boardSearch || boardPriority || boardAssignee || boardLabelId || boardOverdueOnly || boardHideDone
+  );
 
   const unassignedStageTasks = visibleTasks.filter(
     (t) => !t.stageId || !stages.some((s) => s.id === t.stageId)
@@ -620,6 +714,13 @@ export const ProjectDetailsPage: React.FC = () => {
 
   const renderTaskCard = (task: Task) => {
     const isDragging = draggedTaskId === task.id;
+    const stageIndex = stages.findIndex((s) => s.id === task.stageId);
+    const prevStage = stageIndex > 0 ? stages[stageIndex - 1] : null;
+    const nextStage = stageIndex >= 0 && stageIndex < stages.length - 1 ? stages[stageIndex + 1] : null;
+    const isOverdue = Boolean(
+      task.dueDate && !task.stageDone && new Date(task.dueDate).getTime() < Date.now()
+    );
+
     return (
       <div
         key={task.id}
@@ -633,39 +734,93 @@ export const ProjectDetailsPage: React.FC = () => {
             : 'cursor-grab border-slate-200/80 hover:border-indigo-400 hover:shadow-sm'
         }`}
       >
-        <div className="flex items-center justify-between gap-2">
-          <span
-            className={`rounded-md px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider shrink-0 ${getPriorityBadge(
-              task.priority
-            )}`}
-          >
-            {task.priority}
-          </span>
+        <div className="flex items-center justify-between gap-1.5">
+          <div className="flex items-center gap-1.5 min-w-0">
+            {task.taskKey && (
+              <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold text-slate-600 shrink-0">
+                {task.taskKey}
+              </span>
+            )}
+            <span
+              className={`rounded-md px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider shrink-0 ${getPriorityBadge(
+                task.priority
+              )}`}
+            >
+              {task.priority}
+            </span>
+          </div>
 
           {stages.length > 0 && (
-            <CustomSelect
-              value={task.stageId || ''}
-              options={stages.map((s) => ({ value: s.id, label: s.name }))}
-              onChange={(stageId) => handleStageChange(task.id, stageId, task.version)}
-              placeholder="Select stage"
-              align="right"
-              minMenuWidth={165}
-              triggerClassName="px-2 py-0.5 text-[11px] font-medium max-w-[125px] border-slate-200"
-            />
+            <div className="flex items-center gap-0.5 shrink-0" onClick={(e) => e.stopPropagation()}>
+              {prevStage && (
+                <button
+                  type="button"
+                  onClick={() => handleStageChange(task.id, prevStage.id, task.version)}
+                  title={`Move to ${prevStage.name}`}
+                  className="md:hidden rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-indigo-600 cursor-pointer"
+                >
+                  <ChevronLeft className="h-3.5 w-3.5" />
+                </button>
+              )}
+              {nextStage && (
+                <button
+                  type="button"
+                  onClick={() => handleStageChange(task.id, nextStage.id, task.version)}
+                  title={`Move to ${nextStage.name}`}
+                  className="md:hidden rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-indigo-600 cursor-pointer"
+                >
+                  <ChevronRight className="h-3.5 w-3.5" />
+                </button>
+              )}
+              <CustomSelect
+                value={task.stageId || ''}
+                options={stages.map((s) => ({ value: s.id, label: s.name }))}
+                onChange={(stageId) => handleStageChange(task.id, stageId, task.version)}
+                placeholder="Select stage"
+                align="right"
+                minMenuWidth={165}
+                triggerClassName="px-2 py-0.5 text-[11px] font-medium max-w-[115px] border-slate-200"
+              />
+            </div>
           )}
         </div>
 
         <h4 className="mt-1.5 text-[13px] font-semibold leading-snug text-slate-900 line-clamp-2">{task.title}</h4>
 
+        {task.labels && task.labels.length > 0 && (
+          <div className="mt-1.5 flex flex-wrap gap-1">
+            {task.labels.slice(0, 3).map((lbl) => (
+              <span
+                key={lbl.id}
+                className="rounded-full px-1.5 py-0.5 text-[9px] font-bold text-white"
+                style={{ backgroundColor: lbl.color || '#6366f1' }}
+              >
+                {lbl.name}
+              </span>
+            ))}
+          </div>
+        )}
+
         <div className="mt-2.5 flex items-center justify-between border-t border-slate-100 pt-2 text-xs text-slate-400">
-          {task.dueDate ? (
-            <div className="flex items-center gap-1 text-[11px] text-slate-500 font-medium">
-              <Clock className="h-3 w-3 text-slate-400" />
-              <span>{new Date(task.dueDate).toLocaleDateString([], { month: 'short', day: 'numeric' })}</span>
-            </div>
-          ) : (
-            <span className="text-[11px] text-slate-400">No due date</span>
-          )}
+          <div className="flex items-center gap-2">
+            {task.dueDate ? (
+              <div
+                className={`flex items-center gap-1 text-[11px] font-medium ${
+                  isOverdue ? 'text-rose-600' : 'text-slate-500'
+                }`}
+              >
+                <Clock className="h-3 w-3" />
+                <span>{new Date(task.dueDate).toLocaleDateString([], { month: 'short', day: 'numeric' })}</span>
+              </div>
+            ) : (
+              <span className="text-[11px] text-slate-400">No due date</span>
+            )}
+            {(task.subtaskCount ?? 0) > 0 && (
+              <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">
+                ✓ {task.completedSubtaskCount ?? 0}/{task.subtaskCount}
+              </span>
+            )}
+          </div>
 
           {task.assigneeId ? (
             <UserAvatar
@@ -690,7 +845,7 @@ export const ProjectDetailsPage: React.FC = () => {
   };
 
   return (
-    <div className="flex flex-col gap-3 lg:-my-4 lg:h-[calc(100vh-6rem)]">
+    <div className="flex flex-col gap-3 lg:flex-1 lg:min-h-0">
       {/* Compact Unified Project Toolbar */}
       <div className="shrink-0 rounded-xl bg-white px-4 py-3 shadow-xs border border-slate-200 space-y-2.5">
         <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2.5">
@@ -736,6 +891,39 @@ export const ProjectDetailsPage: React.FC = () => {
           </div>
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5">
+              {(
+                [
+                  { mode: 'board', label: 'Board', Icon: LayoutGrid },
+                  { mode: 'list', label: 'List', Icon: ListIcon },
+                  { mode: 'calendar', label: 'Calendar', Icon: CalendarIcon },
+                ] as const
+              ).map(({ mode, label, Icon }) => (
+                <button
+                  key={mode}
+                  type="button"
+                  onClick={() => setViewMode(mode)}
+                  className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-semibold transition-colors cursor-pointer ${
+                    viewMode === mode
+                      ? 'bg-white text-indigo-600 shadow-2xs'
+                      : 'text-slate-500 hover:text-slate-800'
+                  }`}
+                >
+                  <Icon className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">{label}</span>
+                </button>
+              ))}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setIsTeamModalOpen(true)}
+              className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors shadow-2xs cursor-pointer"
+            >
+              <Users className="h-3.5 w-3.5 text-indigo-600" />
+              <span>Team</span>
+            </button>
+
             <button
               type="button"
               onClick={() => setIsAddingStage(true)}
@@ -811,6 +999,45 @@ export const ProjectDetailsPage: React.FC = () => {
                 triggerClassName="px-2.5 py-1.5 text-xs font-medium max-w-[190px] border-slate-200 bg-slate-50/60"
               />
 
+              {projectLabels.length > 0 && (
+                <CustomSelect
+                  value={boardLabelId}
+                  onChange={(val) => setBoardLabelId(val)}
+                  options={[
+                    { value: '', label: 'All Labels' },
+                    ...projectLabels.map((l) => ({ value: l.id, label: l.name })),
+                  ]}
+                  minMenuWidth={150}
+                  triggerClassName="px-2.5 py-1.5 text-xs font-medium border-slate-200 bg-slate-50/60"
+                />
+              )}
+
+              <button
+                type="button"
+                onClick={() => setBoardOverdueOnly((prev) => !prev)}
+                className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                  boardOverdueOnly
+                    ? 'border-rose-300 bg-rose-50 text-rose-700'
+                    : 'border-slate-200 bg-slate-50/60 text-slate-600 hover:bg-slate-100'
+                }`}
+              >
+                <AlertTriangle className="h-3 w-3" />
+                <span>Overdue</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setBoardHideDone((prev) => !prev)}
+                className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                  boardHideDone
+                    ? 'border-emerald-300 bg-emerald-50 text-emerald-700'
+                    : 'border-slate-200 bg-slate-50/60 text-slate-600 hover:bg-slate-100'
+                }`}
+              >
+                <CheckCircle2 className="h-3 w-3" />
+                <span>Hide Done</span>
+              </button>
+
               {hasBoardFilters && (
                 <button
                   type="button"
@@ -818,6 +1045,9 @@ export const ProjectDetailsPage: React.FC = () => {
                     setBoardSearch('');
                     setBoardPriority('');
                     setBoardAssignee('');
+                    setBoardLabelId('');
+                    setBoardOverdueOnly(false);
+                    setBoardHideDone(false);
                   }}
                   className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer"
                 >
@@ -850,8 +1080,21 @@ export const ProjectDetailsPage: React.FC = () => {
         </div>
       )}
 
-      {/* Dynamic User-Defined Kanban Board */}
-      {stages.length === 0 && unassignedStageTasks.length === 0 && !hasBoardFilters ? (
+      {/* Dynamic User-Defined Kanban Board / Alternate Views */}
+      {viewMode === 'list' ? (
+        <div className="flex flex-col lg:flex-1 lg:min-h-0 overflow-hidden">
+          <ProjectListView
+            tasks={visibleTasks}
+            stages={stages}
+            onOpenTask={openTaskDetails}
+            onChangeStage={handleStageChange}
+          />
+        </div>
+      ) : viewMode === 'calendar' ? (
+        <div className="flex flex-col lg:flex-1 lg:min-h-0 overflow-hidden">
+          <ProjectCalendarView tasks={visibleTasks} onOpenTask={openTaskDetails} />
+        </div>
+      ) : stages.length === 0 && unassignedStageTasks.length === 0 && !hasBoardFilters ? (
         <div className="flex-1 flex items-center justify-center rounded-2xl border-2 border-dashed border-slate-200 bg-white/60 p-5 sm:p-10">
           <div className="w-full max-w-md text-center space-y-4">
             <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-indigo-50 text-indigo-600">
@@ -1305,11 +1548,39 @@ export const ProjectDetailsPage: React.FC = () => {
                   {project.name}
                 </span>
                 <span className="text-slate-300 shrink-0">/</span>
+                {selectedTask.taskKey && (
+                  <span className="rounded bg-slate-200/80 px-1.5 py-0.5 text-[11px] font-bold text-slate-700 shrink-0">
+                    {selectedTask.taskKey}
+                  </span>
+                )}
                 <span className="rounded-md bg-indigo-50 px-2 py-0.5 text-xs font-semibold text-indigo-700 truncate">
                   {selectedTask.status}
                 </span>
               </div>
               <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={handleToggleWatch}
+                  className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-semibold transition-colors cursor-pointer ${
+                    selectedTask.watching
+                      ? 'border-indigo-300 bg-indigo-50 text-indigo-700'
+                      : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-100'
+                  }`}
+                  title={selectedTask.watching ? 'Unwatch task' : 'Watch task for notifications'}
+                >
+                  {selectedTask.watching ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
+                  <span className="hidden sm:inline">{selectedTask.watching ? 'Watching' : 'Watch'}</span>
+                  <span className="text-[11px]">({selectedTask.watcherCount ?? 0})</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleCloneTask}
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-600 hover:bg-slate-100 hover:text-indigo-600 transition-colors cursor-pointer"
+                  title="Duplicate task"
+                >
+                  <CopyPlus className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">Clone</span>
+                </button>
                 <button
                   type="button"
                   onClick={handleCopyTaskLink}
@@ -1474,90 +1745,228 @@ export const ProjectDetailsPage: React.FC = () => {
                   )}
                 </div>
 
+                {/* Labels, Subtasks Checklist & File Attachments */}
+                <TaskExtrasPanel
+                  task={selectedTask}
+                  projectLabels={projectLabels}
+                  onProjectLabelsChanged={() => loadData(true)}
+                  onTaskMetaChanged={() => loadData(true)}
+                />
+
                 {/* Activity & Comments */}
                 <div className="space-y-3.5 pt-2">
-                  <h4 className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-700">
-                    <MessageSquare className="h-4 w-4 text-slate-500" />
-                    <span>Activity & Comments ({comments.length})</span>
-                  </h4>
+                  <div className="flex items-center justify-between border-b border-slate-200 pb-2">
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setModalFeedTab('comments')}
+                        className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-bold uppercase tracking-wider transition-colors cursor-pointer ${
+                          modalFeedTab === 'comments'
+                            ? 'bg-indigo-50 text-indigo-700'
+                            : 'text-slate-500 hover:bg-slate-100'
+                        }`}
+                      >
+                        <MessageSquare className="h-3.5 w-3.5" />
+                        <span>Comments ({comments.length})</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setModalFeedTab('history');
+                          loadTaskActivities(selectedTask.id);
+                        }}
+                        className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-bold uppercase tracking-wider transition-colors cursor-pointer ${
+                          modalFeedTab === 'history'
+                            ? 'bg-indigo-50 text-indigo-700'
+                            : 'text-slate-500 hover:bg-slate-100'
+                        }`}
+                      >
+                        <History className="h-3.5 w-3.5" />
+                        <span>History</span>
+                      </button>
+                    </div>
+                  </div>
 
-                  <div className="space-y-3 max-h-80 overflow-y-auto pr-1">
-                    {comments.length === 0 ? (
-                      <p className="text-xs text-slate-400 italic py-2">No comments yet. Start the conversation!</p>
-                    ) : (
-                      comments.map((c) => (
-                        <div
-                          key={c.id}
-                          className="group relative flex items-start gap-3 rounded-xl bg-slate-50 p-3.5 border border-slate-100 hover:border-slate-200 transition-colors"
-                        >
-                          <UserAvatar name={c.authorName} avatarUrl={c.authorAvatarUrl} size="md" />
-                          <div className="flex-1 space-y-1.5 min-w-0">
-                            <div className="flex items-center justify-between text-xs">
-                              <span className="font-semibold text-slate-900">{c.authorName}</span>
-                              <div className="flex items-center gap-2">
-                                <span className="text-[11px] text-slate-400">
-                                  {new Date(c.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}{' '}
-                                  •{' '}
-                                  {new Date(c.createdAt).toLocaleDateString([], {
-                                    month: 'short',
-                                    day: 'numeric',
-                                  })}
-                                  {c.updatedAt && c.updatedAt !== c.createdAt && (
-                                    <span className="ml-1 italic text-slate-400">(edited)</span>
-                                  )}
+                  {modalFeedTab === 'history' ? (
+                    <div className="space-y-2 max-h-80 overflow-y-auto pr-1">
+                      {loadingActivities ? (
+                        <p className="text-xs text-slate-400 py-3">Loading change history...</p>
+                      ) : taskActivities.length === 0 ? (
+                        <p className="text-xs text-slate-400 italic py-3">No activity recorded for this task yet.</p>
+                      ) : (
+                        taskActivities.map((act) => (
+                          <div key={act.id} className="flex items-start gap-2.5 rounded-xl bg-slate-50 p-3 border border-slate-100">
+                            <UserAvatar name={act.userName} avatarUrl={act.userAvatarUrl} size="sm" />
+                            <div className="min-w-0">
+                              <p className="text-xs text-slate-800">
+                                <span className="font-semibold">{act.userName}</span>{' '}
+                                <span className="rounded bg-slate-200/70 px-1.5 py-0.5 text-[10px] font-bold uppercase text-slate-600 mx-1">
+                                  {act.action.replace(/_/g, ' ')}
                                 </span>
-                                {currentUser && currentUser.id === c.authorId && editingCommentId !== c.id && (
-                                  <div className="flex items-center gap-0.5 opacity-100 md:opacity-0 md:group-hover:opacity-100 transition-opacity">
-                                    <button
-                                      type="button"
-                                      onClick={() => setEditingCommentId(c.id)}
-                                      className="rounded p-1 text-slate-400 hover:bg-indigo-50 hover:text-indigo-600 transition-colors cursor-pointer"
-                                      title="Edit comment"
-                                      aria-label="Edit comment"
-                                    >
-                                      <Pencil className="h-3 w-3" />
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => handleDeleteComment(c.id)}
-                                      className="rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600 transition-colors cursor-pointer"
-                                      title="Delete comment"
-                                      aria-label="Delete comment"
-                                    >
-                                      <Trash2 className="h-3 w-3" />
-                                    </button>
-                                  </div>
-                                )}
-                              </div>
+                                {act.details}
+                              </p>
+                              <p className="text-[10px] text-slate-400 mt-0.5">
+                                {new Date(act.createdAt).toLocaleString()}
+                              </p>
                             </div>
-                            {editingCommentId === c.id ? (
-                              <RichCommentEditor
-                                key={`edit-${c.id}`}
-                                members={members}
-                                currentUser={currentUser}
-                                initialContent={c.content}
-                                initialExpanded
-                                submitLabel="Save"
-                                onCancel={() => setEditingCommentId(null)}
-                                onSubmit={(updatedContent) => handleUpdateComment(c.id, updatedContent)}
-                              />
-                            ) : (
-                              <RichCommentContent content={c.content} members={members} />
-                            )}
                           </div>
-                        </div>
-                      ))
-                    )}
-                  </div>
+                        ))
+                      )}
+                    </div>
+                  ) : (
+                    <>
+                      <div className="space-y-3 max-h-80 overflow-y-auto pr-1">
+                        {comments.length === 0 ? (
+                          <p className="text-xs text-slate-400 italic py-2">No comments yet. Start the conversation!</p>
+                        ) : (
+                          comments.map((c) => {
+                            const parent = c.parentCommentId
+                              ? comments.find((p) => p.id === c.parentCommentId)
+                              : undefined;
+                            return (
+                              <div
+                                key={c.id}
+                                className="group relative flex items-start gap-3 rounded-xl bg-slate-50 p-3.5 border border-slate-100 hover:border-slate-200 transition-colors"
+                              >
+                                <UserAvatar name={c.authorName} avatarUrl={c.authorAvatarUrl} size="md" />
+                                <div className="flex-1 space-y-1.5 min-w-0">
+                                  <div className="flex items-center justify-between text-xs">
+                                    <span className="font-semibold text-slate-900">{c.authorName}</span>
+                                    <div className="flex items-center gap-2">
+                                      <span className="text-[11px] text-slate-400">
+                                        {new Date(c.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}{' '}
+                                        •{' '}
+                                        {new Date(c.createdAt).toLocaleDateString([], {
+                                          month: 'short',
+                                          day: 'numeric',
+                                        })}
+                                        {c.updatedAt && c.updatedAt !== c.createdAt && (
+                                          <span className="ml-1 italic text-slate-400">(edited)</span>
+                                        )}
+                                      </span>
+                                      <div className="flex items-center gap-0.5 opacity-100 md:opacity-0 md:group-hover:opacity-100 transition-opacity">
+                                        <button
+                                          type="button"
+                                          onClick={() => setReplyToComment(c)}
+                                          className="rounded p-1 text-slate-400 hover:bg-indigo-50 hover:text-indigo-600 transition-colors cursor-pointer"
+                                          title="Reply to comment"
+                                        >
+                                          <Reply className="h-3 w-3" />
+                                        </button>
+                                        {currentUser && currentUser.id === c.authorId && editingCommentId !== c.id && (
+                                          <>
+                                            <button
+                                              type="button"
+                                              onClick={() => setEditingCommentId(c.id)}
+                                              className="rounded p-1 text-slate-400 hover:bg-indigo-50 hover:text-indigo-600 transition-colors cursor-pointer"
+                                              title="Edit comment"
+                                              aria-label="Edit comment"
+                                            >
+                                              <Pencil className="h-3 w-3" />
+                                            </button>
+                                            <button
+                                              type="button"
+                                              onClick={() => handleDeleteComment(c.id)}
+                                              className="rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600 transition-colors cursor-pointer"
+                                              title="Delete comment"
+                                              aria-label="Delete comment"
+                                            >
+                                              <Trash2 className="h-3 w-3" />
+                                            </button>
+                                          </>
+                                        )}
+                                      </div>
+                                    </div>
+                                  </div>
 
-                  <div className="pt-2">
-                    <RichCommentEditor
-                      members={members}
-                      currentUser={currentUser}
-                      onSubmit={handleAddComment}
-                      placeholder="Add a comment... (Type @ to mention, paste images directly)"
-                    />
-                  </div>
+                                  {parent && (
+                                    <div className="rounded-lg border-l-2 border-indigo-400 bg-white/80 px-2.5 py-1 text-[11px] text-slate-500 line-clamp-1">
+                                      Replying to <span className="font-semibold text-slate-700">{parent.authorName}</span>: {stripMarkdown(parent.content)}
+                                    </div>
+                                  )}
+
+                                  {editingCommentId === c.id ? (
+                                    <RichCommentEditor
+                                      key={`edit-${c.id}`}
+                                      members={members}
+                                      currentUser={currentUser}
+                                      initialContent={c.content}
+                                      initialExpanded
+                                      submitLabel="Save"
+                                      onCancel={() => setEditingCommentId(null)}
+                                      onSubmit={(updatedContent) => handleUpdateComment(c.id, updatedContent)}
+                                    />
+                                  ) : (
+                                    <RichCommentContent content={c.content} members={members} />
+                                  )}
+
+                                  {/* Emoji Reactions */}
+                                  <div className="flex flex-wrap items-center gap-1 pt-1">
+                                    {['👍', '❤️', '🎉', '👀'].map((emoji) => {
+                                      const existing = (c.reactions || []).find((r) => r.emoji === emoji);
+                                      const count = existing?.count ?? 0;
+                                      const active = Boolean(existing?.reactedByMe);
+                                      if (count === 0) {
+                                        return (
+                                          <button
+                                            key={emoji}
+                                            type="button"
+                                            onClick={() => handleToggleReaction(c.id, emoji)}
+                                            className="rounded-full border border-transparent px-1.5 py-0.5 text-[11px] opacity-0 group-hover:opacity-100 hover:border-slate-200 hover:bg-white transition-all cursor-pointer"
+                                            title={`React with ${emoji}`}
+                                          >
+                                            {emoji}
+                                          </button>
+                                        );
+                                      }
+                                      return (
+                                        <button
+                                          key={emoji}
+                                          type="button"
+                                          onClick={() => handleToggleReaction(c.id, emoji)}
+                                          className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-semibold transition-colors cursor-pointer ${
+                                            active
+                                              ? 'border-indigo-300 bg-indigo-50 text-indigo-700'
+                                              : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-100'
+                                          }`}
+                                        >
+                                          <span>{emoji}</span>
+                                          <span>{count}</span>
+                                        </button>
+                                      );
+                                    })}
+                                  </div>
+                                </div>
+                              </div>
+                            );
+                          })
+                        )}
+                      </div>
+
+                      <div className="pt-2 space-y-1.5">
+                        {replyToComment && (
+                          <div className="flex items-center justify-between rounded-lg bg-indigo-50 px-3 py-1.5 text-xs text-indigo-700">
+                            <span className="truncate">
+                              Replying to <strong>{replyToComment.authorName}</strong>
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => setReplyToComment(null)}
+                              className="text-indigo-500 hover:text-indigo-800 cursor-pointer"
+                            >
+                              <X className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        )}
+                        <RichCommentEditor
+                          members={members}
+                          currentUser={currentUser}
+                          onSubmit={handleAddComment}
+                          placeholder="Add a comment... (Type @ to mention, paste images directly)"
+                        />
+                      </div>
+                    </>
+                  )}
                 </div>
               </div>
 
@@ -1688,6 +2097,15 @@ export const ProjectDetailsPage: React.FC = () => {
         onClose={() => setIsEditProjectModalOpen(false)}
         onUpdated={(updated) => setProject(updated)}
         onDeleted={() => navigate(`/workspaces/${project.workspaceId}`)}
+      />
+
+      {/* Project Team Modal */}
+      <ProjectTeamModal
+        projectId={project.id}
+        projectName={project.name}
+        workspaceMembers={members}
+        isOpen={isTeamModalOpen}
+        onClose={() => setIsTeamModalOpen(false)}
       />
     </div>
   );

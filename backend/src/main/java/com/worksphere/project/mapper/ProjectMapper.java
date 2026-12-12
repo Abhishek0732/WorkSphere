@@ -15,10 +15,14 @@ public class ProjectMapper {
     }
 
     public ProjectResponse toResponse(Project project, User manager) {
+        String key = project.getProjectKey() != null && !project.getProjectKey().isBlank()
+                ? project.getProjectKey()
+                : Project.deriveProjectKey(project.getName());
         return new ProjectResponse(
                 project.getId(),
                 project.getWorkspace().getId(),
                 project.getName(),
+                key,
                 project.getDescription(),
                 project.getStatus(),
                 project.getStartDate(),

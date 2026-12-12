@@ -6,6 +6,7 @@ import com.worksphere.project.dto.AddProjectMemberRequest;
 import com.worksphere.project.dto.CreateProjectRequest;
 import com.worksphere.project.dto.ProjectMemberResponse;
 import com.worksphere.project.dto.ProjectResponse;
+import com.worksphere.project.dto.UpdateProjectMemberRoleRequest;
 import com.worksphere.project.dto.UpdateProjectRequest;
 import com.worksphere.project.enums.ProjectStatus;
 import com.worksphere.project.service.ProjectService;
@@ -98,5 +99,24 @@ public class ProjectController {
         UUID currentUserId = SecurityUtils.getCurrentUserId();
         PagedResponse<ProjectMemberResponse> response = projectService.listMembers(id, currentUserId, pageable);
         return ResponseEntity.ok(ApiResponse.ok(response));
+    }
+
+    @PutMapping("/projects/{id}/members/{userId}")
+    public ResponseEntity<ApiResponse<ProjectMemberResponse>> updateMemberRole(
+            @PathVariable("id") UUID id,
+            @PathVariable("userId") UUID userId,
+            @Valid @RequestBody UpdateProjectMemberRoleRequest request) {
+        UUID currentUserId = SecurityUtils.getCurrentUserId();
+        ProjectMemberResponse updated = projectService.updateMemberRole(id, userId, request, currentUserId);
+        return ResponseEntity.ok(ApiResponse.ok("Project member role updated", updated));
+    }
+
+    @DeleteMapping("/projects/{id}/members/{userId}")
+    public ResponseEntity<ApiResponse<Void>> removeMember(
+            @PathVariable("id") UUID id,
+            @PathVariable("userId") UUID userId) {
+        UUID currentUserId = SecurityUtils.getCurrentUserId();
+        projectService.removeMember(id, userId, currentUserId);
+        return ResponseEntity.ok(ApiResponse.ok("Member removed from project"));
     }
 }

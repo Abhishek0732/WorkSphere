@@ -71,6 +71,9 @@ public class Task {
     @Column(nullable = false, length = 200)
     private String title;
 
+    @Column(name = "task_key", length = 24)
+    private String taskKey;
+
     @Column(columnDefinition = "TEXT")
     private String description;
 
@@ -85,6 +88,10 @@ public class Task {
 
     @Column(name = "due_date")
     private Instant dueDate;
+
+    @Column(name = "due_reminder_sent", nullable = false)
+    @Builder.Default
+    private boolean dueReminderSent = false;
 
     @Version
     @Column(nullable = false)

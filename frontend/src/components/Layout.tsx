@@ -13,12 +13,14 @@ export const Layout: React.FC = () => {
   }, [pathname]);
 
   return (
-    <div className="min-h-screen flex flex-col bg-slate-50">
+    <div className="min-h-screen lg:h-screen lg:overflow-hidden flex flex-col bg-slate-50">
       <Navbar onOpenMobileMenu={() => setMobileNavOpen(true)} />
-      <div className="flex flex-1 min-w-0">
+      <div className="flex flex-1 min-w-0 lg:min-h-0 lg:overflow-hidden">
         <Sidebar mobileOpen={mobileNavOpen} onCloseMobile={() => setMobileNavOpen(false)} />
-        <main className="flex-1 min-w-0 p-4 sm:p-6 lg:p-8 overflow-y-auto max-w-7xl w-full">
-          <Outlet />
+        <main className="flex-1 min-w-0 p-4 sm:p-6 lg:p-6 lg:min-h-0 lg:overflow-y-auto app-scroll flex flex-col">
+          <div className="w-full max-w-7xl mx-auto lg:flex-1 lg:min-h-0 flex flex-col">
+            <Outlet />
+          </div>
         </main>
       </div>
       <AiAssistantWidget />

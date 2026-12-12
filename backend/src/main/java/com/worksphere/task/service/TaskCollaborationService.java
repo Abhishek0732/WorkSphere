@@ -1,0 +1,390 @@
+package com.worksphere.task.service;
+
+import com.worksphere.activity.service.ActivityLogService;
+import com.worksphere.common.exception.BadRequestException;
+import com.worksphere.common.exception.ConflictException;
+import com.worksphere.common.exception.ForbiddenException;
+import com.worksphere.common.exception.ResourceNotFoundException;
+import com.worksphere.project.entity.Project;
+import com.worksphere.project.enums.ProjectMemberRole;
+import com.worksphere.project.repository.ProjectMemberRepository;
+import com.worksphere.project.service.ProjectService;
+import com.worksphere.realtime.service.RealtimeEventService;
+import com.worksphere.task.dto.AttachmentDto;
+import com.worksphere.task.dto.CreateLabelRequest;
+import com.worksphere.task.dto.CreateSubtaskRequest;
+import com.worksphere.task.dto.LabelDto;
+import com.worksphere.task.dto.SubtaskDto;
+import com.worksphere.task.dto.TaskResponse;
+import com.worksphere.task.dto.UpdateSubtaskRequest;
+import com.worksphere.task.dto.UpdateTaskLabelsRequest;
+import com.worksphere.task.dto.UploadAttachmentRequest;
+import com.worksphere.task.entity.ProjectLabel;
+import com.worksphere.task.entity.Task;
+import com.worksphere.task.entity.TaskAttachment;
+import com.worksphere.task.entity.TaskLabel;
+import com.worksphere.task.entity.TaskSubtask;
+import com.worksphere.task.entity.TaskWatcher;
+import com.worksphere.task.repository.ProjectLabelRepository;
+import com.worksphere.task.repository.TaskAttachmentRepository;
+import com.worksphere.task.repository.TaskLabelRepository;
+import com.worksphere.task.repository.TaskRepository;
+import com.worksphere.task.repository.TaskSubtaskRepository;
+import com.worksphere.task.repository.TaskWatcherRepository;
+import com.worksphere.user.entity.User;
+import com.worksphere.user.enums.Role;
+import com.worksphere.user.repository.UserRepository;
+import com.worksphere.workspace.entity.WorkspaceMember;
+import com.worksphere.workspace.service.WorkspaceAccessService;
+import java.util.ArrayList;
+import java.util.Base64;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+/**
+ * Handles subtasks, labels, file attachments, watchers, and task cloning.
+ */
+@Service
+@RequiredArgsConstructor
+public class TaskCollaborationService {
+
+    private static final long MAX_ATTACHMENT_BYTES = 2_000_000L;
+
+    private final TaskRepository taskRepository;
+    private final TaskSubtaskRepository subtaskRepository;
+    private final ProjectLabelRepository projectLabelRepository;
+    private final TaskLabelRepository taskLabelRepository;
+    private final TaskAttachmentRepository attachmentRepository;
+    private final TaskWatcherRepository watcherRepository;
+    private final ProjectMemberRepository projectMemberRepository;
+    private final UserRepository userRepository;
+    private final ProjectService projectService;
+    private final TaskService taskService;
+    private final WorkspaceAccessService workspaceAccessService;
+    private final ActivityLogService activityLogService;
+    private final RealtimeEventService realtimeEventService;
+
+    // ---- Subtasks ----
+
+    @Transactional(readOnly = true)
+    public List<SubtaskDto> listSubtasks(UUID taskId, UUID currentUserId) {
+        Task task = requireAccessibleTask(taskId, currentUserId);
+        return subtaskRepository.findAllByTaskIdOrderByPositionAscCreatedAtAsc(task.getId())
+                .stream()
+                .map(this::toSubtaskDto)
+                .toList();
+    }
+
+    @Transactional
+    public SubtaskDto createSubtask(UUID taskId, CreateSubtaskRequest request, UUID currentUserId) {
+        Task task = requireAccessibleTask(taskId, currentUserId);
+        int nextPos = subtaskRepository.findMaxPositionByTaskId(taskId) + 1;
+        TaskSubtask saved = subtaskRepository.save(TaskSubtask.builder()
+                .task(task)
+                .title(request.title().trim())
+                .completed(false)
+                .position(nextPos)
+                .build());
+        activityLogService.recordByActorId(task.getProject().getWorkspace(), currentUserId,
+                "ADDED_SUBTASK", "TASK", taskId, "Added checklist item: " + saved.getTitle());
+        broadcast(task, "SUBTASK_UPDATED");
+        return toSubtaskDto(saved);
+    }
+
+    @Transactional
+    public SubtaskDto updateSubtask(UUID subtaskId, UpdateSubtaskRequest request, UUID currentUserId) {
+        TaskSubtask subtask = subtaskRepository.findByIdWithTask(subtaskId)
+                .orElseThrow(() -> new ResourceNotFoundException("Subtask not found"));
+        Task task = subtask.getTask();
+        workspaceAccessService.requireMembership(task.getProject().getWorkspace().getId(), currentUserId);
+
+        if (request.title() != null && !request.title().isBlank()) {
+            subtask.setTitle(request.title().trim());
+        }
+        if (request.completed() != null) {
+            subtask.setCompleted(request.completed());
+        }
+        TaskSubtask saved = subtaskRepository.save(subtask);
+        broadcast(task, "SUBTASK_UPDATED");
+        return toSubtaskDto(saved);
+    }
+
+    @Transactional
+    public void deleteSubtask(UUID subtaskId, UUID currentUserId) {
+        TaskSubtask subtask = subtaskRepository.findByIdWithTask(subtaskId)
+                .orElseThrow(() -> new ResourceNotFoundException("Subtask not found"));
+        Task task = subtask.getTask();
+        workspaceAccessService.requireMembership(task.getProject().getWorkspace().getId(), currentUserId);
+        subtaskRepository.delete(subtask);
+        broadcast(task, "SUBTASK_UPDATED");
+    }
+
+    // ---- Project Labels & Task Labels ----
+
+    @Transactional(readOnly = true)
+    public List<LabelDto> listProjectLabels(UUID projectId, UUID currentUserId) {
+        Project project = projectService.requireActiveProject(projectId);
+        workspaceAccessService.requireMembership(project.getWorkspace().getId(), currentUserId);
+        return projectLabelRepository.findAllByProjectIdOrderByNameAsc(projectId)
+                .stream()
+                .map(this::toLabelDto)
+                .toList();
+    }
+
+    @Transactional
+    public LabelDto createProjectLabel(UUID projectId, CreateLabelRequest request, UUID currentUserId) {
+        Project project = projectService.requireActiveProject(projectId);
+        workspaceAccessService.requireMembership(project.getWorkspace().getId(), currentUserId);
+
+        String trimmed = request.name().trim();
+        if (projectLabelRepository.existsByProjectIdAndNameIgnoreCase(projectId, trimmed)) {
+            throw new ConflictException("Label \"" + trimmed + "\" already exists in this project");
+        }
+
+        ProjectLabel saved = projectLabelRepository.save(ProjectLabel.builder()
+                .project(project)
+                .name(trimmed)
+                .color(request.color() != null && !request.color().isBlank() ? request.color().trim() : "indigo")
+                .build());
+        return toLabelDto(saved);
+    }
+
+    @Transactional
+    public void deleteProjectLabel(UUID labelId, UUID currentUserId) {
+        ProjectLabel label = projectLabelRepository.findByIdWithProject(labelId)
+                .orElseThrow(() -> new ResourceNotFoundException("Label not found"));
+        workspaceAccessService.requireMembership(label.getProject().getWorkspace().getId(), currentUserId);
+        projectLabelRepository.delete(label);
+    }
+
+    @Transactional
+    public List<LabelDto> updateTaskLabels(UUID taskId, UpdateTaskLabelsRequest request, UUID currentUserId) {
+        Task task = requireAccessibleTask(taskId, currentUserId);
+        UUID projectId = task.getProject().getId();
+
+        Set<UUID> requestedIds = new HashSet<>(request.labelIds());
+        List<ProjectLabel> projectLabels = projectLabelRepository.findAllByProjectIdOrderByNameAsc(projectId);
+        Map<UUID, ProjectLabel> allowedById = projectLabels.stream()
+                .collect(java.util.stream.Collectors.toMap(ProjectLabel::getId, l -> l));
+
+        for (UUID labelId : requestedIds) {
+            if (!allowedById.containsKey(labelId)) {
+                throw new BadRequestException("Label does not belong to this project");
+            }
+        }
+
+        taskLabelRepository.deleteAllByTaskId(taskId);
+        List<TaskLabel> newMappings = new ArrayList<>();
+        for (UUID labelId : requestedIds) {
+            newMappings.add(TaskLabel.builder().taskId(taskId).labelId(labelId).build());
+        }
+        taskLabelRepository.saveAll(newMappings);
+        broadcast(task, "LABELS_UPDATED");
+
+        return taskLabelRepository.findAllByTaskIdWithLabel(taskId)
+                .stream()
+                .map(tl -> toLabelDto(tl.getLabel()))
+                .toList();
+    }
+
+    // ---- File Attachments ----
+
+    @Transactional(readOnly = true)
+    public List<AttachmentDto> listAttachments(UUID taskId, UUID currentUserId) {
+        requireAccessibleTask(taskId, currentUserId);
+        return attachmentRepository.findAllByTaskIdWithUploader(taskId)
+                .stream()
+                .map(this::toAttachmentDto)
+                .toList();
+    }
+
+    @Transactional
+    public AttachmentDto uploadAttachment(UUID taskId, UploadAttachmentRequest request, UUID currentUserId) {
+        Task task = requireAccessibleTask(taskId, currentUserId);
+        User uploader = userRepository.findById(currentUserId)
+                .orElseThrow(() -> new ResourceNotFoundException("User not found"));
+
+        String rawBase64 = stripDataUrlPrefix(request.dataBase64().trim());
+        byte[] decoded;
+        try {
+            decoded = Base64.getDecoder().decode(rawBase64);
+        } catch (IllegalArgumentException ex) {
+            throw new BadRequestException("Invalid Base64 attachment content");
+        }
+        if (decoded.length == 0 || decoded.length > MAX_ATTACHMENT_BYTES) {
+            throw new BadRequestException("Attachment must be between 1 byte and 2 MB");
+        }
+
+        TaskAttachment saved = attachmentRepository.save(TaskAttachment.builder()
+                .task(task)
+                .uploadedBy(uploader)
+                .fileName(sanitizeFileName(request.fileName()))
+                .contentType(request.contentType().trim())
+                .fileSize(decoded.length)
+                .dataBase64(rawBase64)
+                .build());
+
+        activityLogService.recordByActorId(task.getProject().getWorkspace(), currentUserId,
+                "ADDED_ATTACHMENT", "TASK", taskId, "Uploaded file: " + saved.getFileName());
+        broadcast(task, "ATTACHMENT_ADDED");
+        return toAttachmentDto(saved);
+    }
+
+    @Transactional(readOnly = true)
+    public TaskAttachment downloadAttachment(UUID attachmentId, UUID currentUserId) {
+        TaskAttachment attachment = attachmentRepository.findByIdWithDetails(attachmentId)
+                .orElseThrow(() -> new ResourceNotFoundException("Attachment not found"));
+        workspaceAccessService.requireMembership(attachment.getTask().getProject().getWorkspace().getId(), currentUserId);
+        return attachment;
+    }
+
+    @Transactional
+    public void deleteAttachment(UUID attachmentId, UUID currentUserId) {
+        TaskAttachment attachment = attachmentRepository.findByIdWithDetails(attachmentId)
+                .orElseThrow(() -> new ResourceNotFoundException("Attachment not found"));
+        Task task = attachment.getTask();
+        UUID workspaceId = task.getProject().getWorkspace().getId();
+        WorkspaceMember member = workspaceAccessService.requireMembership(workspaceId, currentUserId);
+
+        boolean isUploader = attachment.getUploadedBy().getId().equals(currentUserId);
+        boolean isWsAdmin = member.getRole() == Role.WORKSPACE_ADMIN;
+        boolean isProjManager = projectMemberRepository.findByProjectIdAndUserId(task.getProject().getId(), currentUserId)
+                .map(pm -> pm.getRole() == ProjectMemberRole.MANAGER)
+                .orElse(false);
+
+        if (!isUploader && !isWsAdmin && !isProjManager) {
+            throw new ForbiddenException("You do not have permission to delete this attachment");
+        }
+
+        attachmentRepository.delete(attachment);
+        broadcast(task, "ATTACHMENT_DELETED");
+    }
+
+    // ---- Watchers & Clone ----
+
+    @Transactional
+    public Map<String, Object> watchTask(UUID taskId, UUID currentUserId) {
+        requireAccessibleTask(taskId, currentUserId);
+        if (!watcherRepository.existsByTaskIdAndUserId(taskId, currentUserId)) {
+            watcherRepository.save(TaskWatcher.builder().taskId(taskId).userId(currentUserId).build());
+        }
+        return Map.of("watching", true);
+    }
+
+    @Transactional
+    public Map<String, Object> unwatchTask(UUID taskId, UUID currentUserId) {
+        requireAccessibleTask(taskId, currentUserId);
+        watcherRepository.deleteByTaskIdAndUserId(taskId, currentUserId);
+        return Map.of("watching", false);
+    }
+
+    @Transactional
+    public TaskResponse cloneTask(UUID taskId, UUID currentUserId) {
+        Task source = requireAccessibleTask(taskId, currentUserId);
+        User creator = userRepository.findById(currentUserId)
+                .orElseThrow(() -> new ResourceNotFoundException("User not found"));
+
+        Project project = source.getProject();
+        String copyTitle = source.getTitle().startsWith("Copy of ")
+                ? source.getTitle()
+                : "Copy of " + source.getTitle();
+        if (copyTitle.length() > 200) {
+            copyTitle = copyTitle.substring(0, 200);
+        }
+
+        Task cloned = Task.builder()
+                .project(project)
+                .stage(source.getStage())
+                .createdBy(creator)
+                .assignee(source.getAssignee())
+                .title(copyTitle)
+                .taskKey(taskService.allocateTaskKey(project))
+                .description(source.getDescription())
+                .status(source.getStage() != null ? source.getStage().getName() : source.getStatus())
+                .priority(source.getPriority())
+                .dueDate(source.getDueDate())
+                .dueReminderSent(false)
+                .version(0L)
+                .build();
+
+        Task saved = taskRepository.saveAndFlush(cloned);
+
+        List<TaskSubtask> sourceSubtasks = subtaskRepository.findAllByTaskIdOrderByPositionAscCreatedAtAsc(source.getId());
+        for (TaskSubtask st : sourceSubtasks) {
+            subtaskRepository.save(TaskSubtask.builder()
+                    .task(saved)
+                    .title(st.getTitle())
+                    .completed(false)
+                    .position(st.getPosition())
+                    .build());
+        }
+
+        List<TaskLabel> sourceLabels = taskLabelRepository.findAllByTaskIdWithLabel(source.getId());
+        for (TaskLabel tl : sourceLabels) {
+            taskLabelRepository.save(TaskLabel.builder()
+                    .taskId(saved.getId())
+                    .labelId(tl.getLabelId())
+                    .build());
+        }
+
+        activityLogService.recordByActorId(project.getWorkspace(), currentUserId,
+                "CLONED_TASK", "TASK", saved.getId(), "Duplicated from " + source.getTitle());
+        broadcast(saved, "TASK_CREATED");
+        return taskService.enrichSingle(saved, currentUserId);
+    }
+
+    private Task requireAccessibleTask(UUID taskId, UUID currentUserId) {
+        Task task = taskRepository.findByIdWithDetails(taskId)
+                .orElseThrow(() -> new ResourceNotFoundException("Task not found"));
+        workspaceAccessService.requireMembership(task.getProject().getWorkspace().getId(), currentUserId);
+        return task;
+    }
+
+    private void broadcast(Task task, String type) {
+        realtimeEventService.sendToWorkspaceMembers(
+                task.getProject().getWorkspace().getId(),
+                "board_updated",
+                Map.of("type", type, "projectId", task.getProject().getId(), "taskId", task.getId())
+        );
+    }
+
+    private SubtaskDto toSubtaskDto(TaskSubtask s) {
+        return new SubtaskDto(s.getId(), s.getTask().getId(), s.getTitle(), s.isCompleted(), s.getPosition(), s.getCreatedAt());
+    }
+
+    private LabelDto toLabelDto(ProjectLabel l) {
+        return new LabelDto(l.getId(), l.getProject().getId(), l.getName(), l.getColor());
+    }
+
+    private AttachmentDto toAttachmentDto(TaskAttachment a) {
+        return new AttachmentDto(
+                a.getId(),
+                a.getTask().getId(),
+                a.getUploadedBy().getId(),
+                a.getUploadedBy().getName(),
+                a.getFileName(),
+                a.getContentType(),
+                a.getFileSize(),
+                a.getCreatedAt()
+        );
+    }
+
+    private String stripDataUrlPrefix(String raw) {
+        int commaIdx = raw.indexOf(',');
+        if (raw.startsWith("data:") && commaIdx != -1) {
+            return raw.substring(commaIdx + 1);
+        }
+        return raw;
+    }
+
+    private String sanitizeFileName(String raw) {
+        String cleaned = raw.replaceAll("[\\\\/:*?\"<>|\\r\\n]", "_").trim();
+        return cleaned.isEmpty() ? "attachment" : cleaned;
+    }
+}

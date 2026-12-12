@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
+import { AuthThemeToggle } from './AuthThemeToggle';
 import { CheckSquare, Lock, Mail } from 'lucide-react';
 
 export const LoginPage: React.FC = () => {
@@ -32,6 +33,7 @@ export const LoginPage: React.FC = () => {
 
   return (
     <div className="flex min-h-screen items-center justify-center bg-slate-50 px-4 py-8 sm:py-12 sm:px-6 lg:px-8">
+      <AuthThemeToggle />
       <div className="w-full max-w-md space-y-6 sm:space-y-8 rounded-2xl bg-white p-5 sm:p-8 shadow-sm border border-slate-200">
         <div className="text-center">
           <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-indigo-600 text-white shadow-sm">
@@ -70,9 +72,14 @@ export const LoginPage: React.FC = () => {
           </div>
 
           <div>
-            <label className="block text-xs font-semibold uppercase tracking-wider text-slate-700">
-              Password
-            </label>
+            <div className="flex items-center justify-between">
+              <label className="block text-xs font-semibold uppercase tracking-wider text-slate-700">
+                Password
+              </label>
+              <Link to="/forgot-password" className="text-xs font-semibold text-indigo-600 hover:text-indigo-500">
+                Forgot password?
+              </Link>
+            </div>
             <div className="relative mt-1">
               <Lock className="absolute left-3 top-3 h-4 w-4 text-slate-400" />
               <input

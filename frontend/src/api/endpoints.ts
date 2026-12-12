@@ -1,11 +1,18 @@
-import { apiFetch, streamSsePost } from './client';
+import { apiFetch, getAccessToken, streamSseGet, streamSsePost } from './client';
 import type {
+  ActivityLogItem,
+  AiActionProposal,
   AiChatMessage,
+  AiConversationDetail,
+  AiConversationSummary,
   AiQueryResponse,
   AiStatus,
+  AttachmentItem,
   AuthResponse,
   Comment,
+  GlobalSearchResult,
   Invitation,
+  LabelItem,
   NotificationItem,
   PagedResponse,
   Project,
@@ -14,11 +21,15 @@ import type {
   ProjectMemberRole,
   ProjectStage,
   ProjectStatus,
+  ReactionSummary,
   Role,
+  SessionInfo,
+  SubtaskItem,
   Task,
   TaskPriority,
   TaskStatus,
   User,
+  UserPreferences,
   Workspace,
   WorkspaceAnalytics,
   WorkspaceMember,
@@ -38,6 +49,28 @@ export const authApi = {
 
   changePassword: (body: { currentPassword: string; newPassword: string }) =>
     apiFetch<void>('/auth/password', { method: 'PUT', body: JSON.stringify(body) }),
+
+  forgotPassword: (email: string) =>
+    apiFetch<{ message: string; resetToken?: string }>('/auth/forgot-password', {
+      method: 'POST',
+      body: JSON.stringify({ email }),
+      skipAuth: true,
+    }),
+
+  resetPassword: (body: { token: string; newPassword: string }) =>
+    apiFetch<void>('/auth/reset-password', {
+      method: 'POST',
+      body: JSON.stringify(body),
+      skipAuth: true,
+    }),
+
+  listSessions: () => apiFetch<SessionInfo[]>('/auth/sessions'),
+
+  revokeSession: (sessionId: string) =>
+    apiFetch<void>(`/auth/sessions/${sessionId}`, { method: 'DELETE' }),
+
+  revokeOtherSessions: () =>
+    apiFetch<void>('/auth/sessions', { method: 'DELETE' }),
 
   logout: () => apiFetch<void>('/auth/logout', { method: 'POST' }),
 };
@@ -70,6 +103,12 @@ export const workspaceApi = {
 
   removeMember: (workspaceId: string, userId: string) =>
     apiFetch<void>(`/workspaces/${workspaceId}/members/${userId}`, { method: 'DELETE' }),
+
+  leave: (workspaceId: string) =>
+    apiFetch<void>(`/workspaces/${workspaceId}/members/me`, { method: 'DELETE' }),
+
+  listActivities: (workspaceId: string, page = 0, size = 30) =>
+    apiFetch<PagedResponse<ActivityLogItem>>(`/workspaces/${workspaceId}/activities?page=${page}&size=${size}`),
 
   listInvitations: (workspaceId: string) =>
     apiFetch<PagedResponse<Invitation>>(`/workspaces/${workspaceId}/invitations`),
@@ -130,6 +169,15 @@ export const projectApi = {
 
   addMember: (id: string, body: { userId: string; role: ProjectMemberRole }) =>
     apiFetch<ProjectMember>(`/projects/${id}/members`, { method: 'POST', body: JSON.stringify(body) }),
+
+  updateMemberRole: (id: string, userId: string, role: ProjectMemberRole) =>
+    apiFetch<ProjectMember>(`/projects/${id}/members/${userId}`, {
+      method: 'PUT',
+      body: JSON.stringify({ role }),
+    }),
+
+  removeMember: (id: string, userId: string) =>
+    apiFetch<void>(`/projects/${id}/members/${userId}`, { method: 'DELETE' }),
 };
 
 export const stageApi = {
@@ -223,10 +271,10 @@ export const taskApi = {
   listComments: (taskId: string) =>
     apiFetch<PagedResponse<Comment>>(`/tasks/${taskId}/comments`),
 
-  addComment: (taskId: string, content: string) =>
+  addComment: (taskId: string, content: string, parentCommentId?: string | null) =>
     apiFetch<Comment>(`/tasks/${taskId}/comments`, {
       method: 'POST',
-      body: JSON.stringify({ content }),
+      body: JSON.stringify({ content, ...(parentCommentId ? { parentCommentId } : {}) }),
     }),
 
   updateComment: (commentId: string, content: string) =>
@@ -237,6 +285,119 @@ export const taskApi = {
 
   deleteComment: (commentId: string) =>
     apiFetch<void>(`/comments/${commentId}`, { method: 'DELETE' }),
+
+  toggleCommentReaction: (commentId: string, emoji: string) =>
+    apiFetch<ReactionSummary[]>(`/comments/${commentId}/reactions`, {
+      method: 'POST',
+      body: JSON.stringify({ emoji }),
+    }),
+
+  listActivities: (taskId: string, page = 0, size = 30) =>
+    apiFetch<PagedResponse<ActivityLogItem>>(`/tasks/${taskId}/activities?page=${page}&size=${size}`),
+
+  watch: (taskId: string) =>
+    apiFetch<Task>(`/tasks/${taskId}/watch`, { method: 'POST' }),
+
+  unwatch: (taskId: string) =>
+    apiFetch<Task>(`/tasks/${taskId}/watch`, { method: 'DELETE' }),
+
+  clone: (taskId: string) =>
+    apiFetch<Task>(`/tasks/${taskId}/clone`, { method: 'POST' }),
+};
+
+export const subtaskApi = {
+  list: (taskId: string) => apiFetch<SubtaskItem[]>(`/tasks/${taskId}/subtasks`),
+
+  create: (taskId: string, title: string) =>
+    apiFetch<SubtaskItem>(`/tasks/${taskId}/subtasks`, {
+      method: 'POST',
+      body: JSON.stringify({ title }),
+    }),
+
+  update: (subtaskId: string, body: { title?: string; completed?: boolean }) =>
+    apiFetch<SubtaskItem>(`/subtasks/${subtaskId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    }),
+
+  delete: (subtaskId: string) =>
+    apiFetch<void>(`/subtasks/${subtaskId}`, { method: 'DELETE' }),
+};
+
+export const labelApi = {
+  listForProject: (projectId: string) =>
+    apiFetch<LabelItem[]>(`/projects/${projectId}/labels`),
+
+  create: (projectId: string, body: { name: string; color: string }) =>
+    apiFetch<LabelItem>(`/projects/${projectId}/labels`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+
+  delete: (labelId: string) =>
+    apiFetch<void>(`/labels/${labelId}`, { method: 'DELETE' }),
+
+  setTaskLabels: (taskId: string, labelIds: string[]) =>
+    apiFetch<LabelItem[]>(`/tasks/${taskId}/labels`, {
+      method: 'PUT',
+      body: JSON.stringify({ labelIds }),
+    }),
+};
+
+export const attachmentApi = {
+  list: (taskId: string) => apiFetch<AttachmentItem[]>(`/tasks/${taskId}/attachments`),
+
+  upload: (
+    taskId: string,
+    body: { fileName: string; contentType: string; fileSize: number; dataBase64: string }
+  ) =>
+    apiFetch<AttachmentItem>(`/tasks/${taskId}/attachments`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+
+  download: async (attachmentId: string, fallbackName: string) => {
+    const token = getAccessToken();
+    const res = await fetch(`/api/v1/attachments/${attachmentId}/download`, {
+      credentials: 'include',
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!res.ok) throw new Error('Download failed');
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = fallbackName;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  },
+
+  delete: (attachmentId: string) =>
+    apiFetch<void>(`/attachments/${attachmentId}`, { method: 'DELETE' }),
+};
+
+export const searchApi = {
+  global: (q: string) =>
+    apiFetch<GlobalSearchResult>(`/search?q=${encodeURIComponent(q)}`),
+};
+
+export const preferencesApi = {
+  get: () => apiFetch<UserPreferences>('/users/me/preferences'),
+
+  update: (body: Partial<UserPreferences>) =>
+    apiFetch<UserPreferences>('/users/me/preferences', {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
+};
+
+export const realtimeApi = {
+  subscribe: (
+    onEvent: (event: string, data: unknown) => void,
+    signal?: AbortSignal
+  ) => streamSseGet('/events/stream', { onEvent }, signal),
 };
 
 export const notificationApi = {
@@ -268,11 +429,26 @@ export const analyticsApi = {
 export const aiApi = {
   status: () => apiFetch<AiStatus>('/ai/status'),
 
+  listConversations: () => apiFetch<AiConversationSummary[]>('/ai/conversations'),
+
+  getConversation: (conversationId: string) =>
+    apiFetch<AiConversationDetail>(`/ai/conversations/${conversationId}`),
+
+  deleteConversation: (conversationId: string) =>
+    apiFetch<void>(`/ai/conversations/${conversationId}`, { method: 'DELETE' }),
+
+  executeAction: (actionType: string, payload: Record<string, unknown>) =>
+    apiFetch<{ actionType: string; message: string; task?: Task }>('/ai/actions/execute', {
+      method: 'POST',
+      body: JSON.stringify({ actionType, payload }),
+    }),
+
   query: (body: {
     question: string;
     workspaceId?: string;
     projectId?: string;
     taskId?: string;
+    conversationId?: string;
     history?: AiChatMessage[];
   }) =>
     apiFetch<AiQueryResponse>('/ai/query', {
@@ -286,12 +462,18 @@ export const aiApi = {
       workspaceId?: string;
       projectId?: string;
       taskId?: string;
+      conversationId?: string;
       history?: AiChatMessage[];
     },
     handlers: {
       onStatus?: (message: string) => void;
       onToken: (textChunk: string) => void;
-      onDone?: (payload: { references: AiQueryResponse['references']; toolsUsed: string[] }) => void;
+      onDone?: (payload: {
+        references: AiQueryResponse['references'];
+        toolsUsed: string[];
+        conversationId?: string;
+        proposedActions?: AiActionProposal[];
+      }) => void;
     },
     signal?: AbortSignal
   ) =>
@@ -311,6 +493,11 @@ export const aiApi = {
                 ? (payload.references as AiQueryResponse['references'])
                 : [],
               toolsUsed: Array.isArray(payload.toolsUsed) ? (payload.toolsUsed as string[]) : [],
+              conversationId:
+                typeof payload.conversationId === 'string' ? payload.conversationId : undefined,
+              proposedActions: Array.isArray(payload.proposedActions)
+                ? (payload.proposedActions as AiActionProposal[])
+                : [],
             });
           } else if (event === 'error') {
             throw new Error(

@@ -108,8 +108,8 @@ export const NotificationsPage: React.FC = () => {
   const unreadCount = notifications.filter((n) => !n.read).length;
 
   return (
-    <div className="space-y-6 max-w-4xl">
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+    <div className="flex flex-col gap-5 max-w-4xl w-full lg:flex-1 lg:min-h-0">
+      <div className="shrink-0 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-slate-900">Notifications</h1>
           <p className="mt-1 text-sm text-slate-500">
@@ -147,8 +147,8 @@ export const NotificationsPage: React.FC = () => {
           <p className="mt-1 text-sm text-slate-500">You have no notifications at this time.</p>
         </div>
       ) : (
-        <div>
-          <div className="rounded-2xl bg-white shadow-xs border border-slate-200 divide-y divide-slate-100">
+        <div className="flex flex-col gap-3 lg:flex-1 lg:min-h-0">
+          <div className="rounded-2xl bg-white shadow-xs border border-slate-200 divide-y divide-slate-100 overflow-hidden lg:flex-1 lg:min-h-0 lg:overflow-y-auto app-scroll">
             {notifications.map((n) => (
               <div
                 key={n.id}

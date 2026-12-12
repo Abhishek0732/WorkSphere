@@ -1,10 +1,26 @@
 import React, { useEffect, useState, useCallback, useRef } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
-import { Bell, LogOut, CheckSquare, Check, CheckCheck, Clock, ArrowRight, Trash2, User as UserIcon, Menu } from 'lucide-react';
-import { notificationApi, taskApi } from '../api/endpoints';
+import { useTheme } from '../context/ThemeContext';
+import {
+  Bell,
+  LogOut,
+  CheckSquare,
+  Check,
+  CheckCheck,
+  Clock,
+  ArrowRight,
+  Trash2,
+  User as UserIcon,
+  Menu,
+  Search,
+  Sun,
+  Moon,
+} from 'lucide-react';
+import { notificationApi, preferencesApi, realtimeApi, taskApi } from '../api/endpoints';
 import { UserAvatar } from './UserAvatar';
 import { NotificationDropdownSkeleton } from './Skeletons';
+import { GlobalSearchModal } from './GlobalSearchModal';
 import type { NotificationItem } from '../types';
 
 const PREVIEW_LIMIT = 6;
@@ -15,10 +31,12 @@ interface NavbarProps {
 
 export const Navbar: React.FC<NavbarProps> = ({ onOpenMobileMenu }) => {
   const { user, logout } = useAuth();
+  const { theme, toggleTheme, setTheme } = useTheme();
   const navigate = useNavigate();
   const [unreadCount, setUnreadCount] = useState<number>(0);
   const [isOpen, setIsOpen] = useState(false);
   const [isProfileOpen, setIsProfileOpen] = useState(false);
+  const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [previewItems, setPreviewItems] = useState<NotificationItem[]>([]);
   const [loadingPreview, setLoadingPreview] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
@@ -76,6 +94,69 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenMobileMenu }) => {
       window.removeEventListener('focus', handleFocus);
     };
   }, [user, isOpen, fetchUnreadCount, fetchPreview]);
+
+  useEffect(() => {
+    const handleShortcut = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setIsSearchOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', handleShortcut);
+    return () => window.removeEventListener('keydown', handleShortcut);
+  }, []);
+
+  useEffect(() => {
+    if (!user) return;
+    preferencesApi
+      .get()
+      .then((prefs) => {
+        if (prefs.theme === 'dark' || prefs.theme === 'light') {
+          setTheme(prefs.theme);
+        }
+      })
+      .catch(() => {
+        // keep local theme
+      });
+  }, [user]);
+
+  useEffect(() => {
+    if (!user) return;
+    let cancelled = false;
+    let reconnectTimer: number | undefined;
+    let controller: AbortController | null = null;
+
+    const connect = () => {
+      if (cancelled) return;
+      controller = new AbortController();
+      realtimeApi
+        .subscribe(
+          (event, data) => {
+            if (event === 'notification') {
+              window.dispatchEvent(new CustomEvent('notifications:updated'));
+            } else if (event === 'board_updated') {
+              window.dispatchEvent(new CustomEvent('board:updated', { detail: data }));
+            }
+          },
+          controller.signal
+        )
+        .catch(() => {
+          // reconnect with gentle backoff if still mounted
+        })
+        .finally(() => {
+          if (!cancelled) {
+            reconnectTimer = window.setTimeout(connect, 5000);
+          }
+        });
+    };
+
+    connect();
+    return () => {
+      cancelled = true;
+      if (reconnectTimer) window.clearTimeout(reconnectTimer);
+      controller?.abort();
+    };
+  }, [user]);
 
   useEffect(() => {
     if (!isOpen && !isProfileOpen) return;
@@ -209,7 +290,30 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenMobileMenu }) => {
         </Link>
       </div>
 
-      <div className="flex items-center gap-2 sm:gap-4 shrink-0">
+      <div className="flex items-center gap-1.5 sm:gap-3 shrink-0">
+        <button
+          type="button"
+          onClick={() => setIsSearchOpen(true)}
+          className="flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-500 hover:bg-slate-100 hover:text-slate-800 transition-colors cursor-pointer"
+          title="Quick Search (Ctrl+K)"
+        >
+          <Search className="h-4 w-4" />
+          <span className="hidden sm:inline">Search...</span>
+          <kbd className="hidden md:inline-block rounded border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-semibold text-slate-400">
+            Ctrl+K
+          </kbd>
+        </button>
+
+        <button
+          type="button"
+          onClick={toggleTheme}
+          className="rounded-lg p-2 text-slate-500 hover:bg-slate-100 hover:text-slate-800 transition-colors cursor-pointer"
+          title={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+          aria-label="Toggle color theme"
+        >
+          {theme === 'dark' ? <Sun className="h-5 w-5 text-amber-400" /> : <Moon className="h-5 w-5" />}
+        </button>
+
         <div className="relative" ref={dropdownRef}>
           <button
             type="button"
@@ -381,6 +485,8 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenMobileMenu }) => {
           </div>
         )}
       </div>
+
+      <GlobalSearchModal isOpen={isSearchOpen} onClose={() => setIsSearchOpen(false)} />
     </header>
   );
 };

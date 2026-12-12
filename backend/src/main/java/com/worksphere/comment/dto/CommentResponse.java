@@ -1,6 +1,7 @@
 package com.worksphere.comment.dto;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 
 public record CommentResponse(
@@ -10,6 +11,10 @@ public record CommentResponse(
         String authorName,
         String authorAvatarUrl,
         String content,
+        UUID parentCommentId,
+        String parentAuthorName,
+        String parentContentPreview,
+        List<ReactionSummaryDto> reactions,
         Instant createdAt,
         Instant updatedAt
 ) {

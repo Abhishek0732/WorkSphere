@@ -5,9 +5,13 @@ import com.worksphere.common.exception.ResourceNotFoundException;
 import com.worksphere.notification.dto.NotificationResponse;
 import com.worksphere.notification.entity.Notification;
 import com.worksphere.notification.repository.NotificationRepository;
+import com.worksphere.realtime.service.RealtimeEventService;
 import com.worksphere.user.entity.User;
+import com.worksphere.user.entity.UserPreferences;
+import com.worksphere.user.repository.UserPreferencesRepository;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
@@ -18,6 +22,12 @@ import org.springframework.transaction.annotation.Transactional;
 public class NotificationService {
 
     private final NotificationRepository notificationRepository;
+
+    @Autowired(required = false)
+    private UserPreferencesRepository userPreferencesRepository;
+
+    @Autowired(required = false)
+    private RealtimeEventService realtimeEventService;
 
     @Transactional(readOnly = true)
     public PagedResponse<NotificationResponse> listMyNotifications(UUID currentUserId, Pageable pageable) {
@@ -60,6 +70,11 @@ public class NotificationService {
     public Notification sendNotification(User recipient, String title, String message, String type, UUID referenceId) {
         String safeTitle = truncate(title, 200);
         String safeType = type != null ? truncate(type, 50) : "SYSTEM";
+
+        if (isNotificationMuted(recipient.getId(), safeType)) {
+            return null;
+        }
+
         Notification notification = Notification.builder()
                 .recipient(recipient)
                 .title(safeTitle)
@@ -68,7 +83,31 @@ public class NotificationService {
                 .read(false)
                 .referenceId(referenceId)
                 .build();
-        return notificationRepository.save(notification);
+        Notification saved = notificationRepository.save(notification);
+
+        if (realtimeEventService != null) {
+            realtimeEventService.sendToUser(recipient.getId(), "notification", toResponse(saved));
+        }
+        return saved;
+    }
+
+    private boolean isNotificationMuted(UUID recipientId, String type) {
+        if (userPreferencesRepository == null || recipientId == null || type == null) {
+            return false;
+        }
+        UserPreferences prefs = userPreferencesRepository.findById(recipientId).orElse(null);
+        if (prefs == null) {
+            return false;
+        }
+        return switch (type) {
+            case "TASK_ASSIGNED" -> prefs.isMuteTaskAssigned();
+            case "TASK_UPDATED" -> prefs.isMuteTaskUpdated();
+            case "TASK_STATUS_CHANGED" -> prefs.isMuteTaskStatus();
+            case "COMMENT_MENTION" -> prefs.isMuteCommentMention();
+            case "TASK_COMMENT", "TASK_WATCHER" -> prefs.isMuteTaskComment();
+            case "TASK_DUE_SOON" -> prefs.isMuteDueReminder();
+            default -> false;
+        };
     }
 
     private String truncate(String value, int maxLength) {
@@ -81,15 +120,15 @@ public class NotificationService {
         return value.substring(0, maxLength - 3) + "...";
     }
 
-    private NotificationResponse toResponse(Notification n) {
+    private NotificationResponse toResponse(Notification notification) {
         return new NotificationResponse(
-                n.getId(),
-                n.getTitle(),
-                n.getMessage(),
-                n.getType(),
-                n.isRead(),
-                n.getReferenceId(),
-                n.getCreatedAt()
+                notification.getId(),
+                notification.getTitle(),
+                notification.getMessage(),
+                notification.getType(),
+                notification.isRead(),
+                notification.getReferenceId(),
+                notification.getCreatedAt()
         );
     }
 }

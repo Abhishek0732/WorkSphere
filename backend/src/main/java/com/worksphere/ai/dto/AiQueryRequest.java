@@ -20,6 +20,15 @@ public record AiQueryRequest(
 
         @Valid
         @Size(max = 10, message = "Conversation history is limited to the last 10 messages")
-        List<AiChatMessageDto> history
+        List<AiChatMessageDto> history,
+
+        UUID conversationId
 ) {
+    public AiQueryRequest(String question,
+                          UUID workspaceId,
+                          UUID projectId,
+                          UUID taskId,
+                          List<AiChatMessageDto> history) {
+        this(question, workspaceId, projectId, taskId, history, null);
+    }
 }

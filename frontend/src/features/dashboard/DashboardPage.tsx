@@ -116,7 +116,7 @@ export const DashboardPage: React.FC = () => {
               No workspaces yet. Create your first workspace to start collaborating.
             </div>
           ) : (
-            <div className="divide-y divide-slate-100">
+            <div className="divide-y divide-slate-100 max-h-[380px] overflow-y-auto app-scroll pr-1">
               {workspaces.map((ws) => (
                 <div key={ws.id} className="py-3 flex items-center justify-between gap-3">
                   <div className="min-w-0 flex-1">
@@ -153,7 +153,7 @@ export const DashboardPage: React.FC = () => {
               No tasks currently assigned to you.
             </div>
           ) : (
-            <div className="divide-y divide-slate-100">
+            <div className="divide-y divide-slate-100 max-h-[380px] overflow-y-auto app-scroll pr-1">
               {myTasks.map((t) => (
                 <div key={t.id} className="py-3 flex items-center justify-between gap-3">
                   <div className="min-w-0 flex-1">

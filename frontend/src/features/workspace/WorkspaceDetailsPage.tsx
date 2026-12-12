@@ -14,6 +14,7 @@ import { ProjectStatusBadge } from '../../components/ProjectStatusBadge';
 import { RichTextEditor } from '../../components/RichTextEditor';
 import { RichCommentContent, stripMarkdown } from '../comments/RichCommentContent';
 import type {
+  ActivityLogItem,
   Invitation,
   Project,
   ProjectStatus,
@@ -27,6 +28,7 @@ import {
   Users,
   Mail,
   BarChart3,
+  Activity,
   Plus,
   Pencil,
   Trash2,
@@ -36,6 +38,9 @@ import {
   ArrowUpDown,
   ArrowUp,
   ArrowDown,
+  LogOut,
+  Copy,
+  Check,
 } from 'lucide-react';
 
 const PROJECTS_PAGE_SIZE = 12;
@@ -69,8 +74,11 @@ export const WorkspaceDetailsPage: React.FC = () => {
   const [memberPage, setMemberPage] = useState(0);
   const [invitations, setInvitations] = useState<Invitation[]>([]);
   const [analytics, setAnalytics] = useState<WorkspaceAnalytics | null>(null);
+  const [activities, setActivities] = useState<ActivityLogItem[]>([]);
+  const [loadingActivities, setLoadingActivities] = useState(false);
+  const [copiedInviteId, setCopiedInviteId] = useState<string | null>(null);
 
-  const [activeTab, setActiveTab] = useState<'projects' | 'members' | 'invitations' | 'analytics'>('projects');
+  const [activeTab, setActiveTab] = useState<'projects' | 'members' | 'activity' | 'invitations' | 'analytics'>('projects');
   const [loading, setLoading] = useState(true);
 
   // Modals
@@ -297,11 +305,57 @@ export const WorkspaceDetailsPage: React.FC = () => {
 
   const handleRevokeInvitation = async (invitationId: string) => {
     if (!id) return;
+    const ok = await confirm({
+      title: 'Revoke Invitation',
+      message: 'Are you sure you want to revoke this pending workspace invitation? The invite link will no longer work.',
+      confirmLabel: 'Revoke Invitation',
+    });
+    if (!ok) return;
     try {
       await workspaceApi.revokeInvitation(id, invitationId);
       loadData();
     } catch (err: unknown) {
       alert(err instanceof Error ? err.message : 'Failed to revoke invitation');
+    }
+  };
+
+  const handleCopyInviteLink = async (inv: Invitation) => {
+    const inviteUrl = `${window.location.origin}/invitations?token=${encodeURIComponent(inv.token)}`;
+    try {
+      await navigator.clipboard.writeText(inviteUrl);
+      setCopiedInviteId(inv.id);
+      setTimeout(() => setCopiedInviteId(null), 2000);
+    } catch {
+      alert(`Invite link: ${inviteUrl}`);
+    }
+  };
+
+  const handleLeaveWorkspace = async () => {
+    if (!id || !workspace) return;
+    const ok = await confirm({
+      title: 'Leave Workspace',
+      message: `Are you sure you want to leave "${workspace.name}"? You will lose access to its projects and tasks until re-invited.`,
+      confirmLabel: 'Leave Workspace',
+    });
+    if (!ok) return;
+    try {
+      await workspaceApi.leave(id);
+      navigate('/workspaces');
+    } catch (err: unknown) {
+      alert(err instanceof Error ? err.message : 'Failed to leave workspace');
+    }
+  };
+
+  const loadActivitiesTab = async () => {
+    if (!id) return;
+    try {
+      setLoadingActivities(true);
+      const res = await workspaceApi.listActivities(id, 0, 50);
+      setActivities(res.content);
+    } catch {
+      // ignore
+    } finally {
+      setLoadingActivities(false);
     }
   };
 
@@ -356,9 +410,9 @@ export const WorkspaceDetailsPage: React.FC = () => {
   );
 
   return (
-    <div className="space-y-6">
+    <div className="flex flex-col gap-5 lg:flex-1 lg:min-h-0">
       {/* Workspace Header */}
-      <div className="rounded-2xl bg-white p-4 sm:p-6 shadow-xs border border-slate-200">
+      <div className="shrink-0 rounded-2xl bg-white p-4 sm:p-6 shadow-xs border border-slate-200">
         <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-4">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2.5 sm:gap-3">
@@ -380,6 +434,16 @@ export const WorkspaceDetailsPage: React.FC = () => {
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            {currentUser && workspace.ownerId !== currentUser.id && (
+              <button
+                type="button"
+                onClick={handleLeaveWorkspace}
+                className="flex items-center gap-2 rounded-lg border border-rose-200 bg-rose-50/50 px-3.5 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-50 cursor-pointer"
+              >
+                <LogOut className="h-3.5 w-3.5" />
+                <span>Leave Workspace</span>
+              </button>
+            )}
             {isAdmin && (
               <button
                 type="button"
@@ -435,6 +499,21 @@ export const WorkspaceDetailsPage: React.FC = () => {
             <span>Team Members ({members.length})</span>
           </button>
 
+          <button
+            onClick={() => {
+              setActiveTab('activity');
+              loadActivitiesTab();
+            }}
+            className={`flex shrink-0 whitespace-nowrap items-center gap-2 border-b-2 px-3.5 sm:px-4 py-3 ${
+              activeTab === 'activity'
+                ? 'border-indigo-600 text-indigo-600 font-semibold'
+                : 'border-transparent text-slate-500 hover:text-slate-800'
+            }`}
+          >
+            <Activity className="h-4 w-4" />
+            <span>Activity</span>
+          </button>
+
           {isAdmin && (
             <button
               onClick={() => setActiveTab('invitations')}
@@ -467,8 +546,8 @@ export const WorkspaceDetailsPage: React.FC = () => {
 
       {/* Tab: Projects */}
       {activeTab === 'projects' && (
-        <div className="space-y-4">
-          <div className="rounded-2xl bg-white px-4 py-3 shadow-xs border border-slate-200 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-col gap-4 lg:flex-1 lg:min-h-0">
+          <div className="shrink-0 rounded-2xl bg-white px-4 py-3 shadow-xs border border-slate-200 flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-2.5 flex-1 min-w-0">
               <div className="relative w-full sm:w-64 lg:w-72">
                 <Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
@@ -586,11 +665,11 @@ export const WorkspaceDetailsPage: React.FC = () => {
               )}
             </div>
           ) : (
-            <div className="overflow-hidden rounded-2xl bg-white shadow-xs border border-slate-200">
-              <div className="overflow-x-auto">
+            <div className="flex flex-col lg:flex-1 lg:min-h-0 overflow-hidden rounded-2xl bg-white shadow-xs border border-slate-200">
+              <div className="overflow-x-auto lg:flex-1 lg:min-h-0 lg:overflow-y-auto app-scroll">
                 <table className="w-full text-left border-collapse">
-                  <thead>
-                    <tr className="border-b border-slate-200 bg-slate-50/70 text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                  <thead className="sticky top-0 z-10 bg-slate-50 shadow-[0_1px_0_0_rgba(226,232,240,0.8)]">
+                    <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-bold uppercase tracking-wider text-slate-500">
                       <th className="py-3 pl-5 pr-4">
                         <button
                           type="button"
@@ -727,8 +806,8 @@ export const WorkspaceDetailsPage: React.FC = () => {
 
       {/* Tab: Members */}
       {activeTab === 'members' && (
-        <div className="space-y-4">
-          <div className="rounded-2xl bg-white px-4 py-3 shadow-xs border border-slate-200 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-col gap-4 lg:flex-1 lg:min-h-0">
+          <div className="shrink-0 rounded-2xl bg-white px-4 py-3 shadow-xs border border-slate-200 flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-2.5 flex-1 min-w-0">
               <div className="relative w-full sm:w-64 lg:w-72">
                 <Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
@@ -820,11 +899,11 @@ export const WorkspaceDetailsPage: React.FC = () => {
               )}
             </div>
           ) : (
-            <div className="overflow-hidden rounded-2xl bg-white shadow-xs border border-slate-200">
-              <div className="overflow-x-auto">
+            <div className="flex flex-col lg:flex-1 lg:min-h-0 overflow-hidden rounded-2xl bg-white shadow-xs border border-slate-200">
+              <div className="overflow-x-auto lg:flex-1 lg:min-h-0 lg:overflow-y-auto app-scroll">
                 <table className="w-full text-left border-collapse">
-                  <thead>
-                    <tr className="border-b border-slate-200 bg-slate-50/70 text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                  <thead className="sticky top-0 z-10 bg-slate-50 shadow-[0_1px_0_0_rgba(226,232,240,0.8)]">
+                    <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-bold uppercase tracking-wider text-slate-500">
                       <th className="py-3 pl-5 pr-4">
                         <button
                           type="button"
@@ -939,16 +1018,59 @@ export const WorkspaceDetailsPage: React.FC = () => {
         </div>
       )}
 
+      {/* Tab: Activity */}
+      {activeTab === 'activity' && (
+        <div className="flex flex-col lg:flex-1 lg:min-h-0 overflow-hidden rounded-2xl bg-white p-5 sm:p-6 shadow-xs border border-slate-200 gap-4">
+          <div className="shrink-0 flex items-center justify-between">
+            <h3 className="text-sm font-bold text-slate-900">Recent Workspace Activity</h3>
+            <button
+              type="button"
+              onClick={loadActivitiesTab}
+              className="text-xs font-semibold text-indigo-600 hover:text-indigo-700 cursor-pointer"
+            >
+              Refresh
+            </button>
+          </div>
+          {loadingActivities ? (
+            <p className="text-sm text-slate-500 py-4">Loading activity feed...</p>
+          ) : activities.length === 0 ? (
+            <p className="text-sm text-slate-500 py-4">No activity recorded in this workspace yet.</p>
+          ) : (
+            <div className="divide-y divide-slate-100 lg:flex-1 lg:min-h-0 lg:overflow-y-auto app-scroll pr-1">
+              {activities.map((item) => (
+                <div key={item.id} className="py-3 flex items-start justify-between gap-3">
+                  <div className="flex items-start gap-3 min-w-0">
+                    <UserAvatar name={item.userName} avatarUrl={item.userAvatarUrl} size="md" />
+                    <div className="min-w-0">
+                      <p className="text-xs sm:text-sm text-slate-800">
+                        <span className="font-semibold text-slate-900">{item.userName}</span>{' '}
+                        <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold uppercase text-slate-600 mx-1">
+                          {item.action.replace(/_/g, ' ')}
+                        </span>
+                        {item.details && <span className="text-slate-600">{item.details}</span>}
+                      </p>
+                      <p className="mt-0.5 text-[11px] text-slate-400">
+                        {item.entityType} • {new Date(item.createdAt).toLocaleString()}
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Tab: Invitations */}
       {activeTab === 'invitations' && (
-        <div className="rounded-2xl bg-white p-6 shadow-xs border border-slate-200 space-y-4">
-          <h3 className="text-sm font-bold text-slate-900">Pending Workspace Invitations</h3>
+        <div className="flex flex-col lg:flex-1 lg:min-h-0 overflow-hidden rounded-2xl bg-white p-6 shadow-xs border border-slate-200 gap-4">
+          <h3 className="shrink-0 text-sm font-bold text-slate-900">Workspace Invitations</h3>
           {invitations.length === 0 ? (
             <p className="text-sm text-slate-500">No invitations currently outstanding.</p>
           ) : (
-            <div className="divide-y divide-slate-100">
+            <div className="divide-y divide-slate-100 lg:flex-1 lg:min-h-0 lg:overflow-y-auto app-scroll pr-1">
               {invitations.map((inv) => (
-                <div key={inv.id} className="py-3 flex items-center justify-between">
+                <div key={inv.id} className="py-3 flex flex-wrap items-center justify-between gap-3">
                   <div>
                     <span className="font-medium text-slate-800">{inv.email}</span>
                     <span className="ml-3 rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-700">
@@ -960,12 +1082,32 @@ export const WorkspaceDetailsPage: React.FC = () => {
                     </p>
                   </div>
                   {inv.status === 'PENDING' && (
-                    <button
-                      onClick={() => handleRevokeInvitation(inv.id)}
-                      className="text-xs font-medium text-rose-600 hover:text-rose-700"
-                    >
-                      Revoke
-                    </button>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => handleCopyInviteLink(inv)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-600 hover:bg-slate-50 cursor-pointer"
+                      >
+                        {copiedInviteId === inv.id ? (
+                          <>
+                            <Check className="h-3.5 w-3.5 text-emerald-600" />
+                            <span className="text-emerald-700">Copied</span>
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="h-3.5 w-3.5" />
+                            <span>Copy Invite Link</span>
+                          </>
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleRevokeInvitation(inv.id)}
+                        className="rounded-lg border border-rose-200 px-2.5 py-1 text-xs font-medium text-rose-600 hover:bg-rose-50 cursor-pointer"
+                      >
+                        Revoke
+                      </button>
+                    </div>
                   )}
                 </div>
               ))}

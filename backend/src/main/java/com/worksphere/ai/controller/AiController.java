@@ -1,5 +1,8 @@
 package com.worksphere.ai.controller;
 
+import com.worksphere.ai.dto.AiConversationDetailDto;
+import com.worksphere.ai.dto.AiConversationSummaryDto;
+import com.worksphere.ai.dto.AiExecuteActionRequest;
 import com.worksphere.ai.dto.AiQueryRequest;
 import com.worksphere.ai.dto.AiQueryResponse;
 import com.worksphere.ai.dto.AiStatusResponse;
@@ -10,6 +13,8 @@ import com.worksphere.common.dto.ApiResponse;
 import com.worksphere.security.SecurityUtils;
 import jakarta.validation.Valid;
 import java.io.IOException;
+import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -19,7 +24,9 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.CacheControl;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -42,6 +49,36 @@ public class AiController {
     @GetMapping("/status")
     public ResponseEntity<ApiResponse<AiStatusResponse>> getStatus() {
         return ResponseEntity.ok(ApiResponse.ok(aiChatService.getStatus()));
+    }
+
+    @GetMapping("/conversations")
+    public ResponseEntity<ApiResponse<List<AiConversationSummaryDto>>> listConversations() {
+        return ResponseEntity.ok(ApiResponse.ok(
+                aiChatService.listConversations(SecurityUtils.getCurrentUserId())
+        ));
+    }
+
+    @GetMapping("/conversations/{id}")
+    public ResponseEntity<ApiResponse<AiConversationDetailDto>> getConversation(@PathVariable UUID id) {
+        return ResponseEntity.ok(ApiResponse.ok(
+                aiChatService.getConversation(id, SecurityUtils.getCurrentUserId())
+        ));
+    }
+
+    @DeleteMapping("/conversations/{id}")
+    public ResponseEntity<ApiResponse<Void>> deleteConversation(@PathVariable UUID id) {
+        aiChatService.deleteConversation(id, SecurityUtils.getCurrentUserId());
+        return ResponseEntity.ok(ApiResponse.ok("Conversation deleted"));
+    }
+
+    @PostMapping("/actions/execute")
+    public ResponseEntity<ApiResponse<Map<String, Object>>> executeAction(
+            @Valid @RequestBody AiExecuteActionRequest request) {
+        Map<String, Object> result = aiChatService.executeProposedAction(request, SecurityUtils.getCurrentUserId());
+        return ResponseEntity.ok(ApiResponse.ok(
+                String.valueOf(result.getOrDefault("message", "Action executed")),
+                result
+        ));
     }
 
     @PostMapping("/query")
@@ -80,10 +117,16 @@ public class AiController {
 
                     @Override
                     public void onDone(AiQueryResponse response) {
-                        sendEvent(emitter, closed, "done", Map.of(
-                                "references", response.references(),
-                                "toolsUsed", response.toolsUsed()
-                        ));
+                        Map<String, Object> payload = new HashMap<>();
+                        payload.put("references", response.references());
+                        payload.put("toolsUsed", response.toolsUsed());
+                        if (response.conversationId() != null) {
+                            payload.put("conversationId", response.conversationId());
+                        }
+                        if (response.proposedActions() != null && !response.proposedActions().isEmpty()) {
+                            payload.put("proposedActions", response.proposedActions());
+                        }
+                        sendEvent(emitter, closed, "done", payload);
                     }
                 });
                 if (!closed.get()) {

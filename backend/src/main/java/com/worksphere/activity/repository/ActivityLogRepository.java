@@ -15,4 +15,10 @@ public interface ActivityLogRepository extends JpaRepository<ActivityLog, UUID> 
             countQuery = "SELECT COUNT(a) FROM ActivityLog a WHERE a.workspace.id = :workspaceId"
     )
     Page<ActivityLog> findAllByWorkspaceIdWithUser(@Param("workspaceId") UUID workspaceId, Pageable pageable);
+
+    @Query(
+            value = "SELECT a FROM ActivityLog a JOIN FETCH a.user WHERE a.entityId = :entityId",
+            countQuery = "SELECT COUNT(a) FROM ActivityLog a WHERE a.entityId = :entityId"
+    )
+    Page<ActivityLog> findAllByEntityIdWithUser(@Param("entityId") UUID entityId, Pageable pageable);
 }

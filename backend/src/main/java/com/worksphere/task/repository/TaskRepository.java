@@ -54,6 +54,7 @@ public interface TaskRepository extends JpaRepository<Task, UUID> {
                     + "AND (:status IS NULL OR LOWER(t.status) = LOWER(:status)) "
                     + "AND (:priority IS NULL OR t.priority = :priority) "
                     + "AND (:search IS NULL OR LOWER(t.title) LIKE LOWER(CONCAT('%', :search, '%')) "
+                    + "     OR LOWER(COALESCE(t.taskKey, '')) LIKE LOWER(CONCAT('%', :search, '%')) "
                     + "     OR LOWER(COALESCE(t.description, '')) LIKE LOWER(CONCAT('%', :search, '%')) "
                     + "     OR LOWER(p.name) LIKE LOWER(CONCAT('%', :search, '%')))",
             countQuery = "SELECT COUNT(t) FROM Task t "
@@ -63,6 +64,7 @@ public interface TaskRepository extends JpaRepository<Task, UUID> {
                     + "AND (:status IS NULL OR LOWER(t.status) = LOWER(:status)) "
                     + "AND (:priority IS NULL OR t.priority = :priority) "
                     + "AND (:search IS NULL OR LOWER(t.title) LIKE LOWER(CONCAT('%', :search, '%')) "
+                    + "     OR LOWER(COALESCE(t.taskKey, '')) LIKE LOWER(CONCAT('%', :search, '%')) "
                     + "     OR LOWER(COALESCE(t.description, '')) LIKE LOWER(CONCAT('%', :search, '%')) "
                     + "     OR LOWER(p.name) LIKE LOWER(CONCAT('%', :search, '%')))"
     )
@@ -131,6 +133,7 @@ public interface TaskRepository extends JpaRepository<Task, UUID> {
                     + "     AND UPPER(t.status) NOT IN ('DONE', 'CANCELLED') "
                     + "     AND t.dueDate IS NOT NULL AND t.dueDate < :overdueCutoff)) "
                     + "AND (:search IS NULL OR LOWER(t.title) LIKE LOWER(CONCAT('%', :search, '%')) "
+                    + "     OR LOWER(COALESCE(t.taskKey, '')) LIKE LOWER(CONCAT('%', :search, '%')) "
                     + "     OR LOWER(COALESCE(t.description, '')) LIKE LOWER(CONCAT('%', :search, '%')) "
                     + "     OR LOWER(p.name) LIKE LOWER(CONCAT('%', :search, '%')))",
             countQuery = "SELECT COUNT(t) FROM Task t "
@@ -149,6 +152,7 @@ public interface TaskRepository extends JpaRepository<Task, UUID> {
                     + "     AND UPPER(t.status) NOT IN ('DONE', 'CANCELLED') "
                     + "     AND t.dueDate IS NOT NULL AND t.dueDate < :overdueCutoff)) "
                     + "AND (:search IS NULL OR LOWER(t.title) LIKE LOWER(CONCAT('%', :search, '%')) "
+                    + "     OR LOWER(COALESCE(t.taskKey, '')) LIKE LOWER(CONCAT('%', :search, '%')) "
                     + "     OR LOWER(COALESCE(t.description, '')) LIKE LOWER(CONCAT('%', :search, '%')) "
                     + "     OR LOWER(p.name) LIKE LOWER(CONCAT('%', :search, '%')))"
     )
@@ -161,4 +165,14 @@ public interface TaskRepository extends JpaRepository<Task, UUID> {
                                                   @Param("overdueCutoff") Instant overdueCutoff,
                                                   @Param("search") String search,
                                                   Pageable pageable);
+
+    @Query("SELECT COALESCE(a.name, 'Unassigned'), COUNT(t) FROM Task t LEFT JOIN t.assignee a "
+            + "WHERE t.project.id = :projectId GROUP BY a.name")
+    List<Object[]> countTasksByAssigneeForProject(@Param("projectId") UUID projectId);
+
+    @Query("SELECT t FROM Task t JOIN FETCH t.project p JOIN FETCH p.workspace w LEFT JOIN FETCH t.stage s LEFT JOIN FETCH t.assignee a "
+            + "WHERE w.deleted = false AND p.deleted = false AND t.dueReminderSent = false "
+            + "AND t.dueDate IS NOT NULL AND t.dueDate <= :cutoff "
+            + "AND (s IS NULL OR s.done = false) AND UPPER(t.status) NOT IN ('DONE', 'CANCELLED')")
+    List<Task> findTasksNeedingDueReminder(@Param("cutoff") Instant cutoff);
 }

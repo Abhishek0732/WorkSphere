@@ -149,8 +149,8 @@ export const WorkspacesPage: React.FC = () => {
   const paginatedWorkspaces = sortedWorkspaces.slice(safePage * PAGE_SIZE, (safePage + 1) * PAGE_SIZE);
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+    <div className="flex flex-col gap-5 lg:flex-1 lg:min-h-0">
+      <div className="shrink-0 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
           <div className="flex items-center gap-3">
             <h1 className="text-2xl font-bold tracking-tight text-slate-900">Workspaces</h1>
@@ -173,7 +173,7 @@ export const WorkspacesPage: React.FC = () => {
 
       {/* Search, Role Filter & Inline Pagination */}
       {workspaces.length > 0 && (
-        <div className="rounded-2xl bg-white px-4 py-3 shadow-xs border border-slate-200 flex flex-wrap items-center justify-between gap-3">
+        <div className="shrink-0 rounded-2xl bg-white px-4 py-3 shadow-xs border border-slate-200 flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2.5 flex-1 min-w-0">
             <div className="relative w-full sm:w-64 lg:w-72">
               <Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
@@ -270,11 +270,11 @@ export const WorkspacesPage: React.FC = () => {
           </p>
         </div>
       ) : (
-        <div className="overflow-hidden rounded-2xl bg-white shadow-xs border border-slate-200">
-          <div className="overflow-x-auto">
+        <div className="flex flex-col lg:flex-1 lg:min-h-0 overflow-hidden rounded-2xl bg-white shadow-xs border border-slate-200">
+          <div className="overflow-x-auto lg:flex-1 lg:min-h-0 lg:overflow-y-auto app-scroll">
             <table className="w-full text-left border-collapse">
-              <thead>
-                <tr className="border-b border-slate-200 bg-slate-50/70 text-[11px] font-bold uppercase tracking-wider text-slate-500">
+              <thead className="sticky top-0 z-10 bg-slate-50 shadow-[0_1px_0_0_rgba(226,232,240,0.8)]">
+                <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-bold uppercase tracking-wider text-slate-500">
                   <th className="py-3 pl-5 pr-4">
                     <button
                       type="button"

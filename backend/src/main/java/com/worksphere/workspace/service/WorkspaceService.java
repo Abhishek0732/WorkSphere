@@ -1,5 +1,6 @@
 package com.worksphere.workspace.service;
 
+import com.worksphere.activity.service.ActivityLogService;
 import com.worksphere.common.dto.PagedResponse;
 import com.worksphere.common.exception.BadRequestException;
 import com.worksphere.common.exception.ForbiddenException;
@@ -22,6 +23,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
@@ -38,6 +40,9 @@ public class WorkspaceService {
     private final UserRepository userRepository;
     private final WorkspaceAccessService accessService;
     private final WorkspaceMapper mapper;
+
+    @Autowired(required = false)
+    private ActivityLogService activityLogService;
 
     @Transactional
     public WorkspaceResponse createWorkspace(CreateWorkspaceRequest request, UUID currentUserId) {
@@ -59,6 +64,10 @@ public class WorkspaceService {
                 .build();
         memberRepository.save(membership);
 
+        if (activityLogService != null) {
+            activityLogService.record(saved, owner, "CREATED_WORKSPACE", "WORKSPACE", saved.getId(),
+                    "Created workspace \"" + saved.getName() + "\"");
+        }
         return mapper.toResponse(saved, Role.WORKSPACE_ADMIN);
     }
 
@@ -94,7 +103,12 @@ public class WorkspaceService {
 
         workspace.setName(request.name().trim());
         workspace.setDescription(trimOrNull(request.description()));
-        return mapper.toResponse(workspaceRepository.save(workspace), member.getRole());
+        Workspace saved = workspaceRepository.save(workspace);
+        if (activityLogService != null) {
+            activityLogService.recordByActorId(saved, currentUserId, "UPDATED_WORKSPACE", "WORKSPACE", saved.getId(),
+                    "Updated workspace settings");
+        }
+        return mapper.toResponse(saved, member.getRole());
     }
 
     @Transactional
@@ -136,7 +150,12 @@ public class WorkspaceService {
         WorkspaceMember target = memberRepository.findByWorkspaceIdAndUserId(workspaceId, targetUserId)
                 .orElseThrow(() -> new ResourceNotFoundException("Workspace member not found"));
         target.setRole(request.role());
-        return mapper.toMemberResponse(memberRepository.save(target));
+        WorkspaceMember saved = memberRepository.save(target);
+        if (activityLogService != null) {
+            activityLogService.recordByActorId(workspace, currentUserId, "UPDATED_MEMBER_ROLE", "WORKSPACE", workspaceId,
+                    "Changed " + target.getUser().getName() + "'s role to " + request.role().name());
+        }
+        return mapper.toMemberResponse(saved);
     }
 
     @Transactional
@@ -154,7 +173,13 @@ public class WorkspaceService {
 
         WorkspaceMember target = memberRepository.findByWorkspaceIdAndUserId(workspaceId, targetUserId)
                 .orElseThrow(() -> new ResourceNotFoundException("Workspace member not found"));
+        String removedName = target.getUser().getName();
         memberRepository.delete(target);
+        if (activityLogService != null) {
+            String action = leavingSelf ? "LEFT_WORKSPACE" : "REMOVED_MEMBER";
+            String detail = leavingSelf ? removedName + " left the workspace" : "Removed " + removedName + " from workspace";
+            activityLogService.recordByActorId(workspace, currentUserId, action, "WORKSPACE", workspaceId, detail);
+        }
     }
 
     private String trimOrNull(String value) {

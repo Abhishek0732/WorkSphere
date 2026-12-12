@@ -3,10 +3,18 @@ package com.worksphere.auth.controller;
 import com.worksphere.auth.dto.AuthResponse;
 import com.worksphere.auth.dto.AuthResult;
 import com.worksphere.auth.dto.ChangePasswordRequest;
+import com.worksphere.auth.dto.ForgotPasswordRequest;
 import com.worksphere.auth.dto.LoginRequest;
 import com.worksphere.auth.dto.RefreshTokenRequest;
 import com.worksphere.auth.dto.RegisterRequest;
+import com.worksphere.auth.dto.ResetPasswordRequest;
+import com.worksphere.auth.dto.SessionResponse;
 import com.worksphere.auth.dto.UpdateProfileRequest;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import com.worksphere.auth.service.AuthService;
 import com.worksphere.common.dto.ApiResponse;
 import com.worksphere.security.JwtService;
@@ -108,6 +116,42 @@ public class AuthController {
     public ResponseEntity<ApiResponse<Void>> changePassword(@Valid @RequestBody ChangePasswordRequest request) {
         authService.changePassword(SecurityUtils.getCurrentUserId(), request);
         return ResponseEntity.ok(ApiResponse.ok("Password updated successfully"));
+    }
+
+    @PostMapping("/forgot-password")
+    public ResponseEntity<ApiResponse<Map<String, String>>> forgotPassword(
+            @Valid @RequestBody ForgotPasswordRequest request) {
+        Map<String, String> payload = authService.requestPasswordReset(request);
+        return ResponseEntity.ok(ApiResponse.ok(payload.getOrDefault("message", "Reset link processed"), payload));
+    }
+
+    @PostMapping("/reset-password")
+    public ResponseEntity<ApiResponse<Void>> resetPassword(@Valid @RequestBody ResetPasswordRequest request) {
+        authService.resetPassword(request);
+        return ResponseEntity.ok(ApiResponse.ok("Password has been reset successfully. Please sign in again."));
+    }
+
+    @GetMapping("/sessions")
+    public ResponseEntity<ApiResponse<List<SessionResponse>>> listSessions(
+            @CookieValue(name = REFRESH_COOKIE_NAME, required = false) String cookieToken) {
+        List<SessionResponse> sessions = authService.listActiveSessions(
+                SecurityUtils.getCurrentUserId(),
+                cookieToken
+        );
+        return ResponseEntity.ok(ApiResponse.ok(sessions));
+    }
+
+    @DeleteMapping("/sessions/{sessionId}")
+    public ResponseEntity<ApiResponse<Void>> revokeSession(@PathVariable UUID sessionId) {
+        authService.revokeSession(SecurityUtils.getCurrentUserId(), sessionId);
+        return ResponseEntity.ok(ApiResponse.ok("Session revoked"));
+    }
+
+    @DeleteMapping("/sessions")
+    public ResponseEntity<ApiResponse<Void>> revokeOtherSessions(
+            @CookieValue(name = REFRESH_COOKIE_NAME, required = false) String cookieToken) {
+        authService.revokeOtherSessions(SecurityUtils.getCurrentUserId(), cookieToken);
+        return ResponseEntity.ok(ApiResponse.ok("All other sessions signed out"));
     }
 
     private String resolveRefreshToken(String cookieToken, RefreshTokenRequest bodyRequest) {

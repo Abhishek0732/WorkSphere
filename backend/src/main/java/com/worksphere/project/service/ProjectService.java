@@ -1,5 +1,6 @@
 package com.worksphere.project.service;
 
+import com.worksphere.activity.service.ActivityLogService;
 import com.worksphere.common.dto.PagedResponse;
 import com.worksphere.common.exception.BadRequestException;
 import com.worksphere.common.exception.ConflictException;
@@ -9,6 +10,7 @@ import com.worksphere.project.dto.AddProjectMemberRequest;
 import com.worksphere.project.dto.CreateProjectRequest;
 import com.worksphere.project.dto.ProjectMemberResponse;
 import com.worksphere.project.dto.ProjectResponse;
+import com.worksphere.project.dto.UpdateProjectMemberRoleRequest;
 import com.worksphere.project.dto.UpdateProjectRequest;
 import com.worksphere.project.entity.Project;
 import com.worksphere.project.entity.ProjectMember;
@@ -30,6 +32,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -49,6 +52,9 @@ public class ProjectService {
     private final UserRepository userRepository;
     private final WorkspaceAccessService workspaceAccessService;
     private final ProjectMapper projectMapper;
+
+    @Autowired(required = false)
+    private ActivityLogService activityLogService;
 
     @Transactional
     public ProjectResponse createProject(UUID workspaceId, CreateProjectRequest request, UUID currentUserId) {
@@ -72,6 +78,7 @@ public class ProjectService {
         Project project = Project.builder()
                 .workspace(workspace)
                 .name(request.name().trim())
+                .projectKey(Project.deriveProjectKey(request.name()))
                 .description(request.description() != null ? request.description().trim() : null)
                 .status(request.status() != null ? request.status() : ProjectStatus.PLANNED)
                 .startDate(request.startDate())
@@ -94,6 +101,11 @@ public class ProjectService {
                     .role(ProjectMemberRole.MEMBER)
                     .build();
             projectMemberRepository.save(creatorMembership);
+        }
+
+        if (activityLogService != null) {
+            activityLogService.record(workspace, creator, "CREATED_PROJECT", "PROJECT", savedProject.getId(),
+                    "Created project \"" + savedProject.getName() + "\"");
         }
 
         return projectMapper.toResponse(savedProject, managerUser);
@@ -165,6 +177,10 @@ public class ProjectService {
         }
 
         Project saved = projectRepository.save(project);
+        if (activityLogService != null) {
+            activityLogService.recordByActorId(project.getWorkspace(), currentUserId, "UPDATED_PROJECT",
+                    "PROJECT", projectId, "Updated project \"" + saved.getName() + "\" (" + saved.getStatus() + ")");
+        }
         User manager = resolvePrimaryManager(projectId);
         return projectMapper.toResponse(saved, manager);
     }
@@ -176,6 +192,10 @@ public class ProjectService {
 
         project.setDeleted(true);
         projectRepository.save(project);
+        if (activityLogService != null) {
+            activityLogService.recordByActorId(project.getWorkspace(), currentUserId, "DELETED_PROJECT",
+                    "PROJECT", projectId, "Deleted project \"" + project.getName() + "\"");
+        }
     }
 
     @Transactional
@@ -203,7 +223,40 @@ public class ProjectService {
                 .role(request.role())
                 .build();
 
+        ProjectMember saved = projectMemberRepository.save(member);
+        if (activityLogService != null) {
+            activityLogService.recordByActorId(project.getWorkspace(), currentUserId, "ADDED_PROJECT_MEMBER",
+                    "PROJECT", projectId, "Added " + targetUser.getName() + " to project \"" + project.getName() + "\"");
+        }
+        return projectMapper.toMemberResponse(saved);
+    }
+
+    @Transactional
+    public ProjectMemberResponse updateMemberRole(UUID projectId,
+                                                  UUID targetUserId,
+                                                  UpdateProjectMemberRoleRequest request,
+                                                  UUID currentUserId) {
+        Project project = requireActiveProject(projectId);
+        requireProjectManagerOrWorkspaceAdmin(project, currentUserId);
+
+        ProjectMember member = projectMemberRepository.findByProjectIdAndUserId(projectId, targetUserId)
+                .orElseThrow(() -> new ResourceNotFoundException("Project member not found"));
+        member.setRole(request.role());
         return projectMapper.toMemberResponse(projectMemberRepository.save(member));
+    }
+
+    @Transactional
+    public void removeMember(UUID projectId, UUID targetUserId, UUID currentUserId) {
+        Project project = requireActiveProject(projectId);
+        requireProjectManagerOrWorkspaceAdmin(project, currentUserId);
+
+        ProjectMember member = projectMemberRepository.findByProjectIdAndUserId(projectId, targetUserId)
+                .orElseThrow(() -> new ResourceNotFoundException("Project member not found"));
+        if (member.getRole() == ProjectMemberRole.MANAGER
+                && projectMemberRepository.findManagersByProjectId(projectId).size() <= 1) {
+            throw new BadRequestException("Project must retain at least one project manager");
+        }
+        projectMemberRepository.delete(member);
     }
 
     @Transactional(readOnly = true)

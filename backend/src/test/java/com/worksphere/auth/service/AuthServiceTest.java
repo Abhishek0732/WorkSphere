@@ -8,11 +8,19 @@ import static org.mockito.Mockito.when;
 
 import com.worksphere.auth.dto.AuthResult;
 import com.worksphere.auth.dto.ChangePasswordRequest;
+import com.worksphere.auth.dto.ForgotPasswordRequest;
 import com.worksphere.auth.dto.LoginRequest;
 import com.worksphere.auth.dto.RegisterRequest;
+import com.worksphere.auth.dto.ResetPasswordRequest;
+import com.worksphere.auth.dto.SessionResponse;
 import com.worksphere.auth.dto.UpdateProfileRequest;
+import com.worksphere.auth.entity.PasswordResetToken;
 import com.worksphere.auth.entity.RefreshToken;
+import com.worksphere.auth.repository.PasswordResetTokenRepository;
 import com.worksphere.auth.repository.RefreshTokenRepository;
+import java.util.List;
+import java.util.Map;
+import org.springframework.test.util.ReflectionTestUtils;
 import com.worksphere.common.exception.BadRequestException;
 import com.worksphere.common.exception.ConflictException;
 import com.worksphere.common.exception.UnauthorizedException;
@@ -54,6 +62,8 @@ class AuthServiceTest {
     private JwtService jwtService;
     @Mock
     private TokenHashService tokenHashService;
+    @Mock
+    private PasswordResetTokenRepository passwordResetTokenRepository;
 
     private AuthService authService;
 
@@ -68,6 +78,8 @@ class AuthServiceTest {
                 tokenHashService,
                 new UserMapper()
         );
+        ReflectionTestUtils.setField(authService, "passwordResetTokenRepository", passwordResetTokenRepository);
+        ReflectionTestUtils.setField(authService, "exposeDevResetToken", true);
     }
 
     @Test
@@ -249,5 +261,73 @@ class AuthServiceTest {
                 userId, new UpdateProfileRequest("Alice", "data:image/svg+xml;base64,PHN2Zz4=", false)))
                 .isInstanceOf(BadRequestException.class)
                 .hasMessageContaining("Avatar image must be a PNG, JPEG, WebP, or GIF");
+    }
+
+    @Test
+    void forgotAndResetPassword_updatesPasswordAndRevokesRefreshTokens() {
+        UUID userId = UUID.randomUUID();
+        User user = User.builder()
+                .id(userId)
+                .name("Alice")
+                .email("alice@example.com")
+                .password("old-hash")
+                .role(Role.TEAM_MEMBER)
+                .status(UserStatus.ACTIVE)
+                .build();
+
+        when(userRepository.findByEmailIgnoreCase("alice@example.com")).thenReturn(Optional.of(user));
+        when(tokenHashService.generateOpaqueToken()).thenReturn("raw-reset-token");
+        when(tokenHashService.sha256("raw-reset-token")).thenReturn("hashed-reset-token");
+
+        Map<String, String> res = authService.requestPasswordReset(new ForgotPasswordRequest("alice@example.com"));
+        assertThat(res.get("resetToken")).isEqualTo("raw-reset-token");
+        verify(passwordResetTokenRepository).invalidateAllByUserId(userId);
+        verify(passwordResetTokenRepository).save(any(PasswordResetToken.class));
+
+        PasswordResetToken stored = PasswordResetToken.builder()
+                .id(UUID.randomUUID())
+                .user(user)
+                .tokenHash("hashed-reset-token")
+                .expiresAt(Instant.now().plusSeconds(600))
+                .used(false)
+                .build();
+        when(passwordResetTokenRepository.findByTokenHashWithUser("hashed-reset-token")).thenReturn(Optional.of(stored));
+        when(passwordEncoder.encode("NewSecure123!")).thenReturn("new-hash");
+
+        authService.resetPassword(new ResetPasswordRequest("raw-reset-token", "NewSecure123!"));
+
+        assertThat(user.getPassword()).isEqualTo("new-hash");
+        assertThat(stored.isUsed()).isTrue();
+        verify(refreshTokenRepository).revokeAllByUserId(userId);
+    }
+
+    @Test
+    void listActiveSessions_marksCurrentDeviceViaCookieHash() {
+        UUID userId = UUID.randomUUID();
+        RefreshToken current = RefreshToken.builder()
+                .id(UUID.randomUUID())
+                .tokenHash("current-hash")
+                .createdAt(Instant.now().minusSeconds(100))
+                .expiresAt(Instant.now().plusSeconds(1000))
+                .revoked(false)
+                .build();
+        RefreshToken other = RefreshToken.builder()
+                .id(UUID.randomUUID())
+                .tokenHash("other-hash")
+                .createdAt(Instant.now().minusSeconds(200))
+                .expiresAt(Instant.now().plusSeconds(1000))
+                .revoked(false)
+                .build();
+
+        when(tokenHashService.sha256("raw-cookie")).thenReturn("current-hash");
+        when(refreshTokenRepository.findAllByUserIdAndRevokedFalseAndExpiresAtAfterOrderByCreatedAtDesc(
+                any(UUID.class), any(Instant.class)))
+                .thenReturn(List.of(current, other));
+
+        List<SessionResponse> sessions = authService.listActiveSessions(userId, "raw-cookie");
+
+        assertThat(sessions).hasSize(2);
+        assertThat(sessions.get(0).current()).isTrue();
+        assertThat(sessions.get(1).current()).isFalse();
     }
 }

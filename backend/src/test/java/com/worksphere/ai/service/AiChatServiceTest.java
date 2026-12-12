@@ -17,6 +17,7 @@ import com.worksphere.ai.client.GeminiClient;
 import com.worksphere.ai.client.GeminiTurnResponse;
 import com.worksphere.ai.client.GeminiTurnResponse.GeminiFunctionCall;
 import com.worksphere.ai.config.GeminiProperties;
+import com.worksphere.ai.dto.AiActionProposalDto;
 import com.worksphere.ai.dto.AiQueryRequest;
 import com.worksphere.ai.dto.AiQueryResponse;
 import com.worksphere.ai.dto.AiReferenceDto;
@@ -189,5 +190,37 @@ class AiChatServiceTest {
         assertThat(streamedText.toString()).isEqualTo("Here is your summary.");
         assertThat(completed).hasSize(1);
         assertThat(completed.get(0).toolsUsed()).containsExactly("query_tasks");
+    }
+
+    @Test
+    void query_collectsProposedActionsWithoutMutatingStateDirectly() {
+        when(userRepository.findById(userId)).thenReturn(Optional.of(user));
+        when(aiTools.getToolDeclarations()).thenReturn(List.of(objectMapper.createObjectNode().put("name", "propose_create_task")));
+
+        ObjectNode callArgs = objectMapper.createObjectNode()
+                .put("projectId", UUID.randomUUID().toString())
+                .put("title", "Write release notes");
+        ObjectNode modelTurn = objectMapper.createObjectNode().put("role", "model");
+        modelTurn.putArray("parts").addObject().putObject("functionCall").put("name", "propose_create_task");
+
+        when(geminiClient.generateContent(anyString(), anyList(), anyList()))
+                .thenReturn(new GeminiTurnResponse("", List.of(new GeminiFunctionCall("propose_create_task", callArgs)), modelTurn))
+                .thenReturn(new GeminiTurnResponse("Please confirm below to create the task.", List.of(), null));
+
+        doAnswer(inv -> {
+            @SuppressWarnings("unchecked")
+            List<AiActionProposalDto> actions = inv.getArgument(3);
+            actions.add(new AiActionProposalDto("CREATE_TASK", "Create task \"Write release notes\"", Map.of("title", "Write release notes")));
+            return Map.of("status", "PROPOSED_AWAITING_USER_CONFIRMATION");
+        }).when(aiTools).executeProposalTool(eq("propose_create_task"), any(JsonNode.class), eq(userId), any());
+
+        AiQueryResponse response = aiChatService.query(
+                new AiQueryRequest("Create a task called Write release notes", null, null, null, List.of()),
+                userId
+        );
+
+        assertThat(response.proposedActions()).hasSize(1);
+        assertThat(response.proposedActions().get(0).actionType()).isEqualTo("CREATE_TASK");
+        assertThat(response.proposedActions().get(0).summary()).contains("Write release notes");
     }
 }

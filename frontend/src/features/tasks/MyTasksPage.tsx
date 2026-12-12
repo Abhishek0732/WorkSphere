@@ -43,6 +43,8 @@ export const MyTasksPage: React.FC = () => {
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [selectedStage, setSelectedStage] = useState<TaskStatus>('');
   const [selectedPriority, setSelectedPriority] = useState<TaskPriority | ''>('');
+  const [overdueOnly, setOverdueOnly] = useState(false);
+  const [sortBy, setSortBy] = useState<'default' | 'dueAsc' | 'priorityDesc' | 'newest'>('default');
 
   // Pagination
   const [page, setPage] = useState(0);
@@ -145,22 +147,51 @@ export const MyTasksPage: React.FC = () => {
     }
   };
 
-  const hasActiveFilters = Boolean(searchInput || selectedStage || selectedPriority);
+  const hasActiveFilters = Boolean(searchInput || selectedStage || selectedPriority || overdueOnly || sortBy !== 'default');
 
   const resetFilters = () => {
     setSearchInput('');
     setDebouncedSearch('');
     setSelectedStage('');
     setSelectedPriority('');
+    setOverdueOnly(false);
+    setSortBy('default');
     setPage(0);
   };
 
   const nowMs = Date.now();
+  const priorityOrder: Record<TaskPriority, number> = { URGENT: 4, HIGH: 3, MEDIUM: 2, LOW: 1 };
+
+  const visibleTasks = tasks
+    .filter((task) => {
+      if (!overdueOnly) return true;
+      return Boolean(
+        task.dueDate &&
+          !task.stageDone &&
+          task.status.toUpperCase() !== 'DONE' &&
+          new Date(task.dueDate).getTime() < nowMs
+      );
+    })
+    .slice()
+    .sort((a, b) => {
+      if (sortBy === 'dueAsc') {
+        const ta = a.dueDate ? new Date(a.dueDate).getTime() : Number.MAX_SAFE_INTEGER;
+        const tb = b.dueDate ? new Date(b.dueDate).getTime() : Number.MAX_SAFE_INTEGER;
+        return ta - tb;
+      }
+      if (sortBy === 'priorityDesc') {
+        return priorityOrder[b.priority] - priorityOrder[a.priority];
+      }
+      if (sortBy === 'newest') {
+        return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+      }
+      return 0;
+    });
 
   return (
-    <div className="space-y-6">
+    <div className="flex flex-col gap-5 lg:flex-1 lg:min-h-0">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+      <div className="shrink-0 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
           <div className="flex items-center gap-3">
             <h1 className="text-2xl font-bold tracking-tight text-slate-900">My Tasks</h1>
@@ -175,7 +206,7 @@ export const MyTasksPage: React.FC = () => {
       </div>
 
       {/* Search, Filter & Inline Pagination Toolbar */}
-      <div className="rounded-2xl bg-white px-4 py-3 shadow-xs border border-slate-200 flex flex-wrap items-center justify-between gap-3">
+      <div className="shrink-0 rounded-2xl bg-white px-4 py-3 shadow-xs border border-slate-200 flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2.5 flex-1 min-w-0">
           <div className="relative w-full sm:w-56 lg:w-64">
             <Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
@@ -229,6 +260,32 @@ export const MyTasksPage: React.FC = () => {
             triggerClassName="px-3 py-2 text-xs font-semibold"
           />
 
+          <button
+            type="button"
+            onClick={() => setOverdueOnly((prev) => !prev)}
+            className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-semibold transition-colors cursor-pointer ${
+              overdueOnly
+                ? 'border-rose-300 bg-rose-50 text-rose-700'
+                : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+            }`}
+          >
+            <AlertTriangle className="h-3.5 w-3.5" />
+            <span>Overdue</span>
+          </button>
+
+          <CustomSelect<'default' | 'dueAsc' | 'priorityDesc' | 'newest'>
+            value={sortBy}
+            onChange={(val) => setSortBy(val)}
+            options={[
+              { value: 'default', label: 'Sort: Default' },
+              { value: 'dueAsc', label: 'Due Date (Soonest)' },
+              { value: 'priorityDesc', label: 'Priority (Highest)' },
+              { value: 'newest', label: 'Newest First' },
+            ]}
+            minMenuWidth={170}
+            triggerClassName="px-3 py-2 text-xs font-semibold"
+          />
+
           {hasActiveFilters && (
             <button
               type="button"
@@ -258,7 +315,7 @@ export const MyTasksPage: React.FC = () => {
 
       {loading ? (
         <MyTasksTableSkeleton />
-      ) : tasks.length === 0 ? (
+      ) : visibleTasks.length === 0 ? (
         <div className="rounded-2xl border-2 border-dashed border-slate-200 bg-white p-6 sm:p-12 text-center">
           <CheckSquare className="mx-auto h-12 w-12 text-slate-300" />
           <h3 className="mt-3 text-base font-semibold text-slate-800">No matching tasks found</h3>
@@ -278,10 +335,10 @@ export const MyTasksPage: React.FC = () => {
           )}
         </div>
       ) : (
-        <div>
-          <div className="overflow-hidden rounded-2xl bg-white shadow-xs border border-slate-200">
-            {/* Desktop Column Header */}
-            <div className="hidden lg:grid lg:grid-cols-12 gap-4 border-b border-slate-200 bg-slate-50/70 px-5 py-3 text-[11px] font-bold uppercase tracking-wider text-slate-500">
+        <div className="flex flex-col lg:flex-1 lg:min-h-0">
+          <div className="flex flex-col lg:flex-1 lg:min-h-0 overflow-hidden rounded-2xl bg-white shadow-xs border border-slate-200">
+            {/* Desktop Column Header (Pinned) */}
+            <div className="shrink-0 hidden lg:grid lg:grid-cols-12 gap-4 border-b border-slate-200 bg-slate-50 px-5 py-3 text-[11px] font-bold uppercase tracking-wider text-slate-500">
               <div className="col-span-5">Task</div>
               <div className="col-span-2">Project</div>
               <div className="col-span-1">Priority</div>
@@ -289,8 +346,8 @@ export const MyTasksPage: React.FC = () => {
               <div className="col-span-2 text-right">Stage & Action</div>
             </div>
 
-            <div className="divide-y divide-slate-100">
-              {tasks.map((task) => {
+            <div className="divide-y divide-slate-100 lg:flex-1 lg:min-h-0 lg:overflow-y-auto app-scroll">
+              {visibleTasks.map((task) => {
                 const projectStages = stagesByProject[task.projectId] || [];
                 const isOverdue = Boolean(
                   task.dueDate &&
@@ -306,10 +363,15 @@ export const MyTasksPage: React.FC = () => {
                   >
                     {/* Task Title, Description & Reporter */}
                     <div className="lg:col-span-5 space-y-1 min-w-0">
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
                         {task.stageDone && (
                           <span title="Completed stage" className="text-emerald-600 shrink-0">
                             <CheckCircle2 className="h-4 w-4" />
+                          </span>
+                        )}
+                        {task.taskKey && (
+                          <span className="shrink-0 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold text-slate-600">
+                            {task.taskKey}
                           </span>
                         )}
                         <Link
@@ -321,13 +383,34 @@ export const MyTasksPage: React.FC = () => {
                         </Link>
                       </div>
 
+                      {task.labels && task.labels.length > 0 && (
+                        <div className="flex flex-wrap gap-1 pt-0.5">
+                          {task.labels.slice(0, 4).map((lbl) => (
+                            <span
+                              key={lbl.id}
+                              className="inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-semibold text-white"
+                              style={{ backgroundColor: lbl.color || '#6366f1' }}
+                            >
+                              {lbl.name}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+
                       {task.description && (
                         <p className="text-xs text-slate-500 line-clamp-1">{stripMarkdown(task.description)}</p>
                       )}
 
-                      <p className="text-[11px] text-slate-400">
-                        Reported by <span className="font-medium text-slate-600">{task.createdByName}</span>
-                      </p>
+                      <div className="flex flex-wrap items-center gap-2.5 text-[11px] text-slate-400">
+                        <span>
+                          Reported by <span className="font-medium text-slate-600">{task.createdByName}</span>
+                        </span>
+                        {(task.subtaskCount ?? 0) > 0 && (
+                          <span className="inline-flex items-center gap-1 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">
+                            ✓ {task.completedSubtaskCount ?? 0}/{task.subtaskCount}
+                          </span>
+                        )}
+                      </div>
                     </div>
 
                     {/* Project Pill */}

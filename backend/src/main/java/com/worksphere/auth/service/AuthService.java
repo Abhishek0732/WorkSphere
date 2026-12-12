@@ -3,11 +3,22 @@ package com.worksphere.auth.service;
 import com.worksphere.auth.dto.AuthResponse;
 import com.worksphere.auth.dto.AuthResult;
 import com.worksphere.auth.dto.ChangePasswordRequest;
+import com.worksphere.auth.dto.ForgotPasswordRequest;
 import com.worksphere.auth.dto.LoginRequest;
 import com.worksphere.auth.dto.RegisterRequest;
+import com.worksphere.auth.dto.ResetPasswordRequest;
+import com.worksphere.auth.dto.SessionResponse;
 import com.worksphere.auth.dto.UpdateProfileRequest;
+import com.worksphere.auth.entity.PasswordResetToken;
 import com.worksphere.auth.entity.RefreshToken;
+import com.worksphere.auth.repository.PasswordResetTokenRepository;
 import com.worksphere.auth.repository.RefreshTokenRepository;
+import java.time.Duration;
+import java.util.List;
+import java.util.Map;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import com.worksphere.common.exception.BadRequestException;
 import com.worksphere.common.exception.ConflictException;
 import com.worksphere.common.exception.ResourceNotFoundException;
@@ -33,12 +44,14 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class AuthService {
 
     private static final int MAX_AVATAR_DATA_URL_LENGTH = 500_000;
     private static final int MAX_AVATAR_HTTP_URL_LENGTH = 2048;
+    private static final Duration PASSWORD_RESET_TTL = Duration.ofMinutes(30);
     private static final Pattern SAFE_DATA_IMAGE_PATTERN =
             Pattern.compile("^data:image/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$");
 
@@ -49,6 +62,12 @@ public class AuthService {
     private final JwtService jwtService;
     private final TokenHashService tokenHashService;
     private final UserMapper userMapper;
+
+    @Autowired(required = false)
+    private PasswordResetTokenRepository passwordResetTokenRepository;
+
+    @Value("${app.auth.expose-dev-reset-token:true}")
+    private boolean exposeDevResetToken = true;
 
     @Transactional
     public AuthResult register(RegisterRequest request) {
@@ -182,6 +201,105 @@ public class AuthService {
         }
         user.setPassword(passwordEncoder.encode(request.newPassword()));
         userRepository.save(user);
+    }
+
+    @Transactional
+    public Map<String, String> requestPasswordReset(ForgotPasswordRequest request) {
+        String normalizedEmail = normalizeEmail(request.email());
+        User user = userRepository.findByEmailIgnoreCase(normalizedEmail).orElse(null);
+        if (user == null || user.getStatus() != UserStatus.ACTIVE || passwordResetTokenRepository == null) {
+            return Map.of(
+                    "message",
+                    "If an account with that email exists, password reset instructions have been generated."
+            );
+        }
+
+        passwordResetTokenRepository.invalidateAllByUserId(user.getId());
+
+        String rawToken = tokenHashService.generateOpaqueToken();
+        PasswordResetToken resetToken = PasswordResetToken.builder()
+                .user(user)
+                .tokenHash(tokenHashService.sha256(rawToken))
+                .expiresAt(Instant.now().plus(PASSWORD_RESET_TTL))
+                .used(false)
+                .build();
+        passwordResetTokenRepository.save(resetToken);
+
+        log.info("Password reset requested for user {} (token issued)", normalizedEmail);
+        if (exposeDevResetToken) {
+            return Map.of(
+                    "message", "Password reset token generated (dev mode).",
+                    "resetToken", rawToken
+            );
+        }
+        return Map.of(
+                "message",
+                "If an account with that email exists, password reset instructions have been generated."
+        );
+    }
+
+    @Transactional
+    public void resetPassword(ResetPasswordRequest request) {
+        if (passwordResetTokenRepository == null) {
+            throw new BadRequestException("Password reset is not available");
+        }
+        String tokenHash = tokenHashService.sha256(request.token().trim());
+        PasswordResetToken resetToken = passwordResetTokenRepository.findByTokenHashWithUser(tokenHash)
+                .orElseThrow(() -> new BadRequestException("Invalid or expired password reset token"));
+
+        if (resetToken.isUsed() || resetToken.isExpired()) {
+            throw new BadRequestException("Invalid or expired password reset token");
+        }
+
+        User user = resetToken.getUser();
+        user.setPassword(passwordEncoder.encode(request.newPassword()));
+        userRepository.save(user);
+
+        resetToken.setUsed(true);
+        passwordResetTokenRepository.save(resetToken);
+        refreshTokenRepository.revokeAllByUserId(user.getId());
+    }
+
+    @Transactional(readOnly = true)
+    public List<SessionResponse> listActiveSessions(UUID userId, String currentRawRefreshToken) {
+        String currentHash = StringUtils.hasText(currentRawRefreshToken)
+                ? tokenHashService.sha256(currentRawRefreshToken)
+                : null;
+        return refreshTokenRepository
+                .findAllByUserIdAndRevokedFalseAndExpiresAtAfterOrderByCreatedAtDesc(userId, Instant.now())
+                .stream()
+                .map(token -> new SessionResponse(
+                        token.getId(),
+                        currentHash != null && currentHash.equals(token.getTokenHash()),
+                        token.getCreatedAt(),
+                        token.getExpiresAt()
+                ))
+                .toList();
+    }
+
+    @Transactional
+    public void revokeSession(UUID userId, UUID sessionId) {
+        RefreshToken token = refreshTokenRepository.findByIdAndUserId(sessionId, userId)
+                .orElseThrow(() -> new ResourceNotFoundException("Session not found"));
+        if (!token.isRevoked()) {
+            token.setRevoked(true);
+            refreshTokenRepository.save(token);
+        }
+    }
+
+    @Transactional
+    public void revokeOtherSessions(UUID userId, String currentRawRefreshToken) {
+        String currentHash = StringUtils.hasText(currentRawRefreshToken)
+                ? tokenHashService.sha256(currentRawRefreshToken)
+                : null;
+        List<RefreshToken> active = refreshTokenRepository
+                .findAllByUserIdAndRevokedFalseAndExpiresAtAfterOrderByCreatedAtDesc(userId, Instant.now());
+        for (RefreshToken token : active) {
+            if (currentHash == null || !currentHash.equals(token.getTokenHash())) {
+                token.setRevoked(true);
+            }
+        }
+        refreshTokenRepository.saveAll(active);
     }
 
     private AuthResult issueTokensForUser(User user) {

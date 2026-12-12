@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.worksphere.activity.service.ActivityLogService;
+import com.worksphere.ai.dto.AiActionProposalDto;
 import com.worksphere.ai.dto.AiReferenceDto;
 import com.worksphere.analytics.service.AnalyticsService;
 import com.worksphere.comment.dto.CommentResponse;
@@ -13,12 +14,14 @@ import com.worksphere.common.dto.PagedResponse;
 import com.worksphere.project.dto.ProjectResponse;
 import com.worksphere.project.enums.ProjectStatus;
 import com.worksphere.project.service.ProjectService;
+import com.worksphere.stage.dto.StageResponse;
 import com.worksphere.stage.service.StageService;
 import com.worksphere.task.dto.TaskResponse;
 import com.worksphere.task.enums.TaskPriority;
 import com.worksphere.task.mapper.TaskMapper;
 import com.worksphere.task.repository.TaskRepository;
 import com.worksphere.task.service.TaskService;
+import com.worksphere.workspace.dto.WorkspaceMemberResponse;
 import com.worksphere.workspace.dto.WorkspaceResponse;
 import com.worksphere.workspace.service.WorkspaceService;
 import java.time.Instant;
@@ -142,7 +145,151 @@ public class WorkSphereAiTools {
                 List.of("workspaceId")
         ));
 
+        tools.add(createTool(
+                "propose_create_task",
+                "Propose creating a new task for explicit user confirmation. Does NOT write immediately; returns a confirmation card payload.",
+                Map.of(
+                        "projectId", prop("STRING", "UUID of the target project"),
+                        "title", prop("STRING", "Short clear task title (2-200 chars)"),
+                        "description", prop("STRING", "Optional task description"),
+                        "priority", prop("STRING", "Optional priority: LOW, MEDIUM, HIGH, URGENT"),
+                        "stageName", prop("STRING", "Optional stage name in that project (defaults to first stage)"),
+                        "assigneeId", prop("STRING", "Optional assignee user UUID"),
+                        "dueDate", prop("STRING", "Optional due date ISO-8601 string e.g. 2026-12-20T18:00:00Z")
+                ),
+                List.of("projectId", "title")
+        ));
+
+        tools.add(createTool(
+                "propose_move_task_stage",
+                "Propose moving an existing task to another stage for explicit user confirmation. Does NOT write immediately.",
+                Map.of(
+                        "taskId", prop("STRING", "UUID of the task"),
+                        "targetStageName", prop("STRING", "Name of the destination stage in the task's project")
+                ),
+                List.of("taskId", "targetStageName")
+        ));
+
         return tools;
+    }
+
+    /**
+     * Validates and builds a pending confirmation proposal without modifying database state.
+     */
+    @Transactional(readOnly = true)
+    public Object executeProposalTool(String name,
+                                      JsonNode args,
+                                      UUID currentUserId,
+                                      List<AiActionProposalDto> collectedActions) {
+        try {
+            return switch (name) {
+                case "propose_create_task" -> runProposeCreateTask(args, currentUserId, collectedActions);
+                case "propose_move_task_stage" -> runProposeMoveTaskStage(args, currentUserId, collectedActions);
+                default -> Map.of("error", "Unknown proposal tool: " + name);
+            };
+        } catch (Exception ex) {
+            return Map.of("error", ex.getMessage() != null ? ex.getMessage() : "Unable to build action proposal");
+        }
+    }
+
+    private Object runProposeCreateTask(JsonNode args,
+                                        UUID currentUserId,
+                                        List<AiActionProposalDto> collectedActions) {
+        UUID projectId = requireUuid(args, "projectId");
+        String title = textOrNull(args, "title");
+        if (!StringUtils.hasText(title) || title.length() < 2) {
+            return Map.of("error", "Task title must be at least 2 characters");
+        }
+        ProjectResponse project = projectService.getProject(projectId, currentUserId);
+        List<StageResponse> stages = stageService.listProjectStages(projectId, currentUserId);
+        String requestedStage = textOrNull(args, "stageName");
+        StageResponse matchedStage = stages.stream()
+                .filter(s -> requestedStage != null && s.name().equalsIgnoreCase(requestedStage))
+                .findFirst()
+                .orElse(stages.isEmpty() ? null : stages.get(0));
+
+        TaskPriority priority = parseEnum(textOrNull(args, "priority"), TaskPriority.class);
+        if (priority == null) {
+            priority = TaskPriority.MEDIUM;
+        }
+        String description = textOrNull(args, "description");
+        UUID assigneeId = uuidOrNull(args, "assigneeId");
+        String assigneeName = null;
+        if (assigneeId != null) {
+            PagedResponse<?> members = workspaceService.listMembers(project.workspaceId(), currentUserId, PageRequest.of(0, 100));
+            for (Object item : members.content()) {
+                if (item instanceof WorkspaceMemberResponse member && assigneeId.equals(member.userId())) {
+                    assigneeName = member.name();
+                    break;
+                }
+            }
+            if (assigneeName == null) {
+                assigneeId = null;
+            }
+        }
+        String dueDateRaw = textOrNull(args, "dueDate");
+
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("projectId", projectId.toString());
+        payload.put("projectName", project.name());
+        payload.put("title", title);
+        if (description != null) payload.put("description", description);
+        payload.put("priority", priority.name());
+        if (matchedStage != null) {
+            payload.put("stageId", matchedStage.id().toString());
+            payload.put("stageName", matchedStage.name());
+        }
+        if (assigneeId != null) {
+            payload.put("assigneeId", assigneeId.toString());
+            payload.put("assigneeName", assigneeName);
+        }
+        if (dueDateRaw != null) {
+            payload.put("dueDate", dueDateRaw);
+        }
+
+        String summary = "Create task \"" + title + "\" in " + project.name()
+                + (matchedStage != null ? " (" + matchedStage.name() + ")" : "");
+        AiActionProposalDto proposal = new AiActionProposalDto("CREATE_TASK", summary, payload);
+        if (collectedActions != null) {
+            collectedActions.add(proposal);
+        }
+        return Map.of("status", "PROPOSED_AWAITING_USER_CONFIRMATION", "proposal", proposal);
+    }
+
+    private Object runProposeMoveTaskStage(JsonNode args,
+                                           UUID currentUserId,
+                                           List<AiActionProposalDto> collectedActions) {
+        UUID taskId = requireUuid(args, "taskId");
+        String targetStageName = textOrNull(args, "targetStageName");
+        if (!StringUtils.hasText(targetStageName)) {
+            return Map.of("error", "targetStageName is required");
+        }
+        TaskResponse task = taskService.getTask(taskId, currentUserId);
+        List<StageResponse> stages = stageService.listProjectStages(task.projectId(), currentUserId);
+        StageResponse targetStage = stages.stream()
+                .filter(s -> s.name().equalsIgnoreCase(targetStageName))
+                .findFirst()
+                .orElse(null);
+        if (targetStage == null) {
+            List<String> validNames = stages.stream().map(StageResponse::name).toList();
+            return Map.of("error", "Stage not found. Available stages: " + String.join(", ", validNames));
+        }
+
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("taskId", task.id().toString());
+        if (task.taskKey() != null) payload.put("taskKey", task.taskKey());
+        payload.put("taskTitle", task.title());
+        payload.put("projectId", task.projectId().toString());
+        payload.put("fromStage", task.status());
+        payload.put("targetStageId", targetStage.id().toString());
+        payload.put("targetStageName", targetStage.name());
+
+        String summary = "Move \"" + task.title() + "\" from " + task.status() + " -> " + targetStage.name();
+        AiActionProposalDto proposal = new AiActionProposalDto("MOVE_TASK_STAGE", summary, payload);
+        if (collectedActions != null) {
+            collectedActions.add(proposal);
+        }
+        return Map.of("status", "PROPOSED_AWAITING_USER_CONFIRMATION", "proposal", proposal);
     }
 
     /**

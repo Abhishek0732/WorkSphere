@@ -1,9 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
-import { authApi, taskApi, workspaceApi } from '../../api/endpoints';
+import { authApi, preferencesApi, taskApi, workspaceApi } from '../../api/endpoints';
 import { UserAvatar } from '../../components/UserAvatar';
 import { ProfileSkeleton } from '../../components/Skeletons';
+import { useConfirm } from '../../components/ConfirmDialog';
+import type { SessionInfo, UserPreferences } from '../../types';
 import {
   User as UserIcon,
   Mail,
@@ -18,6 +20,9 @@ import {
   ArrowRight,
   Camera,
   Trash2,
+  BellOff,
+  Laptop,
+  LogOut,
 } from 'lucide-react';
 
 const compressAvatarImage = (file: File): Promise<string> => {
@@ -58,6 +63,7 @@ const compressAvatarImage = (file: File): Promise<string> => {
 
 export const ProfilePage: React.FC = () => {
   const { user, refreshUser } = useAuth();
+  const confirm = useConfirm();
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const [name, setName] = useState(user?.name || '');
@@ -74,16 +80,74 @@ export const ProfilePage: React.FC = () => {
   const [workspaceCount, setWorkspaceCount] = useState<number | null>(null);
   const [assignedTaskCount, setAssignedTaskCount] = useState<number | null>(null);
 
+  const [prefs, setPrefs] = useState<UserPreferences | null>(null);
+  const [savingPrefs, setSavingPrefs] = useState(false);
+  const [sessions, setSessions] = useState<SessionInfo[]>([]);
+  const [loadingSessions, setLoadingSessions] = useState(false);
+
   useEffect(() => {
     refreshUser();
+    setLoadingSessions(true);
     Promise.all([
       workspaceApi.list(0, 1).catch(() => null),
       taskApi.myTasks({ page: 0, size: 1 }).catch(() => null),
-    ]).then(([wsRes, taskRes]) => {
-      if (wsRes) setWorkspaceCount(wsRes.totalElements);
-      if (taskRes) setAssignedTaskCount(taskRes.totalElements);
-    });
+      preferencesApi.get().catch(() => null),
+      authApi.listSessions().catch(() => []),
+    ])
+      .then(([wsRes, taskRes, prefRes, sessionList]) => {
+        if (wsRes) setWorkspaceCount(wsRes.totalElements);
+        if (taskRes) setAssignedTaskCount(taskRes.totalElements);
+        if (prefRes) setPrefs(prefRes);
+        setSessions(sessionList);
+      })
+      .finally(() => setLoadingSessions(false));
   }, []);
+
+  const handleTogglePref = async (key: keyof Omit<UserPreferences, 'theme'>) => {
+    if (!prefs || savingPrefs) return;
+    const nextValue = !prefs[key];
+    setPrefs({ ...prefs, [key]: nextValue });
+    try {
+      setSavingPrefs(true);
+      const updated = await preferencesApi.update({ [key]: nextValue });
+      setPrefs(updated);
+    } catch {
+      setPrefs(prefs);
+    } finally {
+      setSavingPrefs(false);
+    }
+  };
+
+  const handleRevokeSession = async (sessionId: string) => {
+    const ok = await confirm({
+      title: 'Sign Out Device',
+      message: 'Revoke this refresh session? That device will need to sign in again.',
+      confirmLabel: 'Revoke Session',
+    });
+    if (!ok) return;
+    try {
+      await authApi.revokeSession(sessionId);
+      setSessions((prev) => prev.filter((s) => s.id !== sessionId));
+    } catch (err: unknown) {
+      alert(err instanceof Error ? err.message : 'Failed to revoke session');
+    }
+  };
+
+  const handleRevokeOtherSessions = async () => {
+    const ok = await confirm({
+      title: 'Sign Out Other Devices',
+      message: 'All other signed-in browsers and devices will be logged out immediately.',
+      confirmLabel: 'Sign Out Others',
+    });
+    if (!ok) return;
+    try {
+      await authApi.revokeOtherSessions();
+      const updated = await authApi.listSessions().catch(() => []);
+      setSessions(updated);
+    } catch (err: unknown) {
+      alert(err instanceof Error ? err.message : 'Failed to sign out other devices');
+    }
+  };
 
   useEffect(() => {
     if (user?.name) {
@@ -463,6 +527,117 @@ export const ProfilePage: React.FC = () => {
             </button>
           </div>
         </form>
+      </div>
+
+      {/* Notification Preferences & Active Sessions */}
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+        <div className="rounded-2xl bg-white p-6 shadow-xs border border-slate-200 space-y-4">
+          <div className="flex items-center gap-2 border-b border-slate-100 pb-4">
+            <BellOff className="h-5 w-5 text-indigo-600" />
+            <div>
+              <h3 className="text-sm font-bold text-slate-900">Notification Preferences</h3>
+              <p className="text-xs text-slate-500">Choose which in-app alerts to receive or mute.</p>
+            </div>
+          </div>
+
+          {prefs ? (
+            <div className="space-y-3">
+              {(
+                [
+                  { key: 'muteTaskAssigned', label: 'Mute task assignment alerts' },
+                  { key: 'muteTaskUpdated', label: 'Mute task edit alerts' },
+                  { key: 'muteTaskStatus', label: 'Mute stage/status movement alerts' },
+                  { key: 'muteCommentMention', label: 'Mute @mention alerts' },
+                  { key: 'muteTaskComment', label: 'Mute watcher comment alerts' },
+                  { key: 'muteDueReminder', label: 'Mute 24h due-date reminders' },
+                  { key: 'emailDigestEnabled', label: 'Daily email summary preference' },
+                ] as const
+              ).map((item) => {
+                const enabled = Boolean(prefs[item.key]);
+                return (
+                  <label
+                    key={item.key}
+                    className="flex items-center justify-between gap-3 rounded-xl border border-slate-100 bg-slate-50/60 px-3.5 py-2.5 cursor-pointer hover:bg-slate-100/70 transition-colors"
+                  >
+                    <span className="text-xs font-medium text-slate-700">{item.label}</span>
+                    <input
+                      type="checkbox"
+                      checked={enabled}
+                      disabled={savingPrefs}
+                      onChange={() => handleTogglePref(item.key)}
+                      className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer"
+                    />
+                  </label>
+                );
+              })}
+            </div>
+          ) : (
+            <p className="text-xs text-slate-400">Loading preferences...</p>
+          )}
+        </div>
+
+        <div className="rounded-2xl bg-white p-6 shadow-xs border border-slate-200 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-4">
+            <div className="flex items-center gap-2">
+              <Laptop className="h-5 w-5 text-indigo-600" />
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">Active Sessions</h3>
+                <p className="text-xs text-slate-500">Manage refresh tokens across your signed-in browsers.</p>
+              </div>
+            </div>
+            {sessions.some((s) => !s.current) && (
+              <button
+                type="button"
+                onClick={handleRevokeOtherSessions}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-rose-200 px-3 py-1.5 text-xs font-semibold text-rose-600 hover:bg-rose-50 cursor-pointer"
+              >
+                <LogOut className="h-3.5 w-3.5" />
+                <span>Sign out other devices</span>
+              </button>
+            )}
+          </div>
+
+          {loadingSessions ? (
+            <p className="text-xs text-slate-400">Loading active sessions...</p>
+          ) : sessions.length === 0 ? (
+            <p className="text-xs text-slate-500">No active refresh sessions found.</p>
+          ) : (
+            <div className="space-y-2.5 max-h-80 overflow-y-auto">
+              {sessions.map((session) => (
+                <div
+                  key={session.id}
+                  className="flex items-center justify-between gap-3 rounded-xl border border-slate-100 bg-slate-50/70 px-3.5 py-2.5"
+                >
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs font-semibold text-slate-800">
+                        Session #{session.id.slice(0, 8)}
+                      </span>
+                      {session.current && (
+                        <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-700">
+                          Current device
+                        </span>
+                      )}
+                    </div>
+                    <p className="mt-0.5 text-[11px] text-slate-500">
+                      Started {new Date(session.createdAt).toLocaleString()} • Expires{' '}
+                      {new Date(session.expiresAt).toLocaleDateString()}
+                    </p>
+                  </div>
+                  {!session.current && (
+                    <button
+                      type="button"
+                      onClick={() => handleRevokeSession(session.id)}
+                      className="shrink-0 rounded-lg border border-slate-200 px-2.5 py-1 text-[11px] font-semibold text-slate-600 hover:bg-rose-50 hover:text-rose-600 hover:border-rose-200 cursor-pointer"
+                    >
+                      Revoke
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );

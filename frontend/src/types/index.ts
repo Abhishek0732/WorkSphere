@@ -80,6 +80,7 @@ export interface Project {
   id: string;
   workspaceId: string;
   name: string;
+  projectKey?: string;
   description?: string;
   status: ProjectStatus;
   startDate?: string;
@@ -115,12 +116,48 @@ export interface ProjectStage {
   updatedAt?: string;
 }
 
+export interface LabelItem {
+  id: string;
+  projectId: string;
+  name: string;
+  color: string;
+  createdAt: string;
+}
+
+export interface SubtaskItem {
+  id: string;
+  taskId: string;
+  title: string;
+  completed: boolean;
+  position: number;
+  createdAt: string;
+  updatedAt?: string;
+}
+
+export interface AttachmentItem {
+  id: string;
+  taskId: string;
+  uploadedById: string;
+  uploadedByName: string;
+  fileName: string;
+  contentType: string;
+  fileSize: number;
+  createdAt: string;
+}
+
+export interface ReactionSummary {
+  emoji: string;
+  count: number;
+  reactedByMe: boolean;
+}
+
 export interface Task {
   id: string;
   projectId: string;
   projectName?: string;
   stageId?: string | null;
   stageDone?: boolean;
+  taskKey?: string;
   title: string;
   description?: string;
   status: TaskStatus;
@@ -133,6 +170,11 @@ export interface Task {
   createdById: string;
   createdByName: string;
   createdByAvatarUrl?: string;
+  subtaskCount?: number;
+  completedSubtaskCount?: number;
+  labels?: LabelItem[];
+  watcherCount?: number;
+  watching?: boolean;
   version: number;
   createdAt: string;
   updatedAt?: string;
@@ -145,6 +187,8 @@ export interface Comment {
   authorName: string;
   authorAvatarUrl?: string;
   content: string;
+  parentCommentId?: string | null;
+  reactions?: ReactionSummary[];
   createdAt: string;
   updatedAt?: string;
 }
@@ -179,6 +223,59 @@ export interface ProjectAnalytics {
   totalMembers: number;
   tasksByStatus: Record<string, number>;
   tasksByPriority: Record<TaskPriority, number>;
+  tasksByAssignee?: Record<string, number>;
+}
+
+export interface ActivityLogItem {
+  id: string;
+  workspaceId: string;
+  userId: string;
+  userName: string;
+  userEmail: string;
+  userAvatarUrl?: string;
+  action: string;
+  entityType: string;
+  entityId: string;
+  details?: string;
+  createdAt: string;
+}
+
+export interface SearchHit {
+  type: 'WORKSPACE' | 'PROJECT' | 'TASK' | string;
+  id: string;
+  title: string;
+  subtitle: string;
+  url: string;
+}
+
+export interface GlobalSearchResult {
+  workspaces: SearchHit[];
+  projects: SearchHit[];
+  tasks: SearchHit[];
+}
+
+export interface UserPreferences {
+  muteTaskAssigned: boolean;
+  muteTaskUpdated: boolean;
+  muteTaskStatus: boolean;
+  muteCommentMention: boolean;
+  muteTaskComment: boolean;
+  muteDueReminder: boolean;
+  emailDigestEnabled: boolean;
+  theme: 'light' | 'dark' | string;
+}
+
+export interface SessionInfo {
+  id: string;
+  current: boolean;
+  createdAt: string;
+  expiresAt: string;
+}
+
+export interface AiActionProposal {
+  actionType: 'CREATE_TASK' | 'MOVE_TASK_STAGE' | string;
+  summary: string;
+  payload: Record<string, unknown>;
 }
 
 export interface AiChatMessage {
@@ -198,6 +295,30 @@ export interface AiQueryResponse {
   answer: string;
   references: AiReference[];
   toolsUsed: string[];
+  conversationId?: string;
+  proposedActions?: AiActionProposal[];
+}
+
+export interface AiConversationSummary {
+  id: string;
+  title: string;
+  workspaceId?: string;
+  projectId?: string;
+  taskId?: string;
+  createdAt: string;
+  updatedAt?: string;
+}
+
+export interface AiStoredMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  references: AiReference[];
+  createdAt: string;
+}
+
+export interface AiConversationDetail extends AiConversationSummary {
+  messages: AiStoredMessage[];
 }
 
 export interface AiStatus {

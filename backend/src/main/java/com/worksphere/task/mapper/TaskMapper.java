@@ -1,7 +1,9 @@
 package com.worksphere.task.mapper;
 
+import com.worksphere.task.dto.LabelDto;
 import com.worksphere.task.dto.TaskResponse;
 import com.worksphere.task.entity.Task;
+import java.util.List;
 import java.util.UUID;
 import org.springframework.stereotype.Component;
 
@@ -9,6 +11,16 @@ import org.springframework.stereotype.Component;
 public class TaskMapper {
 
     public TaskResponse toResponse(Task task) {
+        return toResponse(task, 0L, 0L, 0L, 0L, false, List.of());
+    }
+
+    public TaskResponse toResponse(Task task,
+                                   long subtaskCount,
+                                   long completedSubtaskCount,
+                                   long attachmentCount,
+                                   long watcherCount,
+                                   boolean watching,
+                                   List<LabelDto> labels) {
         UUID stageId = task.getStage() != null ? task.getStage().getId() : null;
         boolean stageDone = task.getStage() != null && task.getStage().isDone();
         String statusLabel = task.getStage() != null ? task.getStage().getName() : task.getStatus();
@@ -17,6 +29,7 @@ public class TaskMapper {
                 task.getId(),
                 task.getProject().getId(),
                 task.getProject().getName(),
+                task.getTaskKey(),
                 stageId,
                 stageDone,
                 task.getTitle(),
@@ -32,6 +45,12 @@ public class TaskMapper {
                 task.getCreatedBy().getName(),
                 task.getCreatedBy().getAvatarUrl(),
                 task.getVersion(),
+                subtaskCount,
+                completedSubtaskCount,
+                attachmentCount,
+                watcherCount,
+                watching,
+                labels != null ? labels : List.of(),
                 task.getCreatedAt(),
                 task.getUpdatedAt()
         );

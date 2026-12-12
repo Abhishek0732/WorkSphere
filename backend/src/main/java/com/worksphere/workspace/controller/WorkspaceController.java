@@ -106,6 +106,13 @@ public class WorkspaceController {
         return ResponseEntity.ok(ApiResponse.ok("Member role updated successfully", response));
     }
 
+    @DeleteMapping("/{id}/members/me")
+    public ResponseEntity<ApiResponse<Void>> leaveWorkspace(@PathVariable("id") UUID id) {
+        UUID currentUserId = SecurityUtils.getCurrentUserId();
+        workspaceService.removeMember(id, currentUserId, currentUserId);
+        return ResponseEntity.ok(ApiResponse.ok("You have left the workspace"));
+    }
+
     @DeleteMapping("/{id}/members/{userId}")
     public ResponseEntity<ApiResponse<Void>> removeMember(
             @PathVariable("id") UUID id,

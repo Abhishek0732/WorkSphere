@@ -6,6 +6,8 @@ import { formatDocumentTitle } from '../hooks/useDocumentTitle';
 
 import { LoginPage } from '../features/auth/LoginPage';
 import { RegisterPage } from '../features/auth/RegisterPage';
+import { ForgotPasswordPage } from '../features/auth/ForgotPasswordPage';
+import { ResetPasswordPage } from '../features/auth/ResetPasswordPage';
 import { DashboardPage } from '../features/dashboard/DashboardPage';
 import { WorkspacesPage } from '../features/workspace/WorkspacesPage';
 import { WorkspaceDetailsPage } from '../features/workspace/WorkspaceDetailsPage';
@@ -20,6 +22,8 @@ import { ProfilePage } from '../features/profile/ProfilePage';
 const ROUTE_TITLES: Array<{ pattern: string; title: string }> = [
   { pattern: '/login', title: 'Sign In' },
   { pattern: '/register', title: 'Create Account' },
+  { pattern: '/forgot-password', title: 'Forgot Password' },
+  { pattern: '/reset-password', title: 'Reset Password' },
   { pattern: '/dashboard', title: 'Dashboard' },
   { pattern: '/workspaces', title: 'Workspaces' },
   { pattern: '/workspaces/:id', title: 'Workspace' },
@@ -52,6 +56,8 @@ export const AppRoutes: React.FC = () => {
         {/* Public Authentication Routes */}
         <Route path="/login" element={<LoginPage />} />
         <Route path="/register" element={<RegisterPage />} />
+        <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+        <Route path="/reset-password" element={<ResetPasswordPage />} />
 
         {/* Protected WorkSphere Application */}
         <Route element={<ProtectedRoute />}>

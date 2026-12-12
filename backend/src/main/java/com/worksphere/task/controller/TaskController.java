@@ -1,5 +1,6 @@
 package com.worksphere.task.controller;
 
+import com.worksphere.activity.dto.ActivityLogResponse;
 import com.worksphere.common.dto.ApiResponse;
 import com.worksphere.common.dto.PagedResponse;
 import com.worksphere.security.SecurityUtils;
@@ -96,6 +97,14 @@ public class TaskController {
         UUID currentUserId = SecurityUtils.getCurrentUserId();
         taskService.deleteTask(id, currentUserId);
         return ResponseEntity.ok(ApiResponse.ok("Task deleted successfully"));
+    }
+
+    @GetMapping("/tasks/{id}/activities")
+    public ResponseEntity<ApiResponse<PagedResponse<ActivityLogResponse>>> listTaskActivities(
+            @PathVariable("id") UUID id,
+            @PageableDefault(size = 30, sort = "createdAt", direction = Sort.Direction.DESC) Pageable pageable) {
+        UUID currentUserId = SecurityUtils.getCurrentUserId();
+        return ResponseEntity.ok(ApiResponse.ok(taskService.listTaskActivities(id, currentUserId, pageable)));
     }
 
     @GetMapping("/users/me/tasks")

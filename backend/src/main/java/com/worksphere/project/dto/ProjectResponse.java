@@ -9,6 +9,7 @@ public record ProjectResponse(
         UUID id,
         UUID workspaceId,
         String name,
+        String projectKey,
         String description,
         ProjectStatus status,
         LocalDate startDate,

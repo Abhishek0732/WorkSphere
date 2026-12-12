@@ -1,31 +1,59 @@
 # WorkSphere – Project & Team Management SaaS Platform
 
-WorkSphere is a full-stack, enterprise-grade project and team management SaaS platform built with **Java 21, Spring Boot 3.4, React, TypeScript, Tailwind CSS, and MySQL 8**. It enables teams to organize workspaces, assign projects, manage deliverables through interactive Kanban boards, discuss progress, track activity logs, and monitor productivity metrics.
+WorkSphere is a full-stack, enterprise-grade project and team management SaaS platform built with **Java 21, Spring Boot 3.4, React 19, TypeScript, Tailwind CSS v4, and MySQL 8**. It enables teams to organize multi-tenant workspaces, manage projects across Kanban, List, and Calendar views, collaborate in real time via Server-Sent Events (SSE), track productivity analytics, and query or execute confirmed actions with the **WorkSphere Gemini AI Assistant**.
 
 ---
 
 ## 1. Problem Statement
 
-Modern software teams often juggle multiple disjointed tools for project tracking, task prioritization, team roles, and communication. WorkSphere provides a centralized, secure, multi-tenant workspace platform designed to maintain strict data isolation, role-based access control (RBAC), and real-time collaboration.
+Modern software teams often juggle disconnected tools for project tracking, task prioritization, checklists, documentation, team roles, and status reporting. WorkSphere unifies these workflows into a centralized, multi-tenant SaaS workspace platform with strict tenant isolation, role-based access control (RBAC), optimistic concurrency control, real-time synchronization, and confirmation-gated AI assistance.
 
 ---
 
 ## 2. Key Features
 
-- **Multi-Tenant Workspace Isolation**: Organizations can manage multiple isolated workspaces with dedicated teams and projects.
+### Multi-Tenant Workspaces, RBAC & Invitations
+- **Workspace Isolation**: Isolated workspaces for teams, projects, members, invitations, and audit trails verified at the service layer via `WorkspaceAccessService`.
 - **Role-Based Access Control (RBAC)**:
   - `SUPER_ADMIN`: Platform-level oversight.
-  - `WORKSPACE_ADMIN`: Workspace configuration, invitations, and member role assignment.
-  - `PROJECT_MANAGER`: Project creation, timeline management, and task oversight.
-  - `TEAM_MEMBER`: Task updates and collaboration.
-- **Secure Authentication**: Stateless JWT Bearer access tokens paired with cryptographically hashed opaque refresh tokens stored in secure `HttpOnly` cookies with automatic rotation and reuse detection.
-- **Interactive Kanban Board & Custom Stages**: Customizable project stages with column reordering, drag-and-drop transitions, board search/priority/assignee filters, and quick stage selectors.
-- **Concurrency & Lost-Update Prevention**: JPA `@Version` optimistic locking preventing silent overwrites during concurrent task updates.
-- **Rich Text Editing, Discussions & Media**: Markdown descriptions and threaded comments featuring `@mention` autocomplete + notifications, inline image/screenshot pasting with compression, live attachment previews, image downloads, and inline comment editing.
-- **WorkSphere AI Assistant (Gemini API + SSE)**: Context-aware floating AI drawer that streams answers in real time via Server-Sent Events using tenant-scoped read-only tool calling across workspaces, projects, tasks, comments, and analytics.
-- **Audit Trails & In-App Notifications**: Workspace activity feeds, real-time unread bell indicator, and user profile management with avatar uploads.
-- **Mobile-Friendly Responsive UI**: Slide-out navigation drawer on small screens, snap-scrolling Kanban columns, viewport-safe dropdowns, and a unified custom confirmation modal.
-- **Database Migrations**: Flyway schema versioning (`V1`–`V7`) ensuring reproducible database migrations.
+  - `WORKSPACE_ADMIN`: Workspace settings, member invitations, role assignment, and analytics.
+  - `PROJECT_MANAGER`: Project creation, team/stage management, and deliverable tracking.
+  - `TEAM_MEMBER`: Task execution, checklists, attachments, and discussions.
+- **Project-Level Team Membership**: Fine-grained `MANAGER`, `MEMBER`, and `VIEWER` roles per project (`ProjectTeamModal`).
+- **Shareable Invitations & Workspace Exit**: Copyable external invite links (`/invitations?token=...`), token-aware acceptance/decline UI, confirmation-guarded revocation, and self-service **Leave Workspace** support for non-owners.
+
+### Project Views, Task Power Features & Concurrency
+- **Multi-View Delivery Workspace**: Switch seamlessly between **Kanban Board** (with drag-and-drop and mobile `←` / `→` stage buttons), **Sortable List View**, and **Monthly Calendar View**.
+- **Custom Stages & Reordering**: User-defined project stages with position reordering and configurable `done` flags for analytics accuracy.
+- **Readable Project & Task Keys**: Automatic project key prefixes (`projects.project_key`) and sequential task keys (`[WEB-1]`, `[ALP-7]`, etc.).
+- **Subtasks, Labels, Attachments, Watchers & Cloning**:
+  - Task checklists/subtasks (`task_subtasks`) with completion progress indicators.
+  - Custom colored project labels (`project_labels` & `task_labels`) with board and card filtering.
+  - Non-image file attachments up to 2 MB (`task_attachments`) stored securely with authenticated download and delete.
+  - Task Watchers (`task_watchers`) to opt in/out of task update alerts, plus one-click **Clone Task** duplication.
+- **Quick Filters & Change History**: Filter boards by priority, assignee, label, **Overdue**, or **Hide Done**, sort **My Tasks** by due date/priority/newest, and inspect per-task change history alongside comments.
+- **Lost-Update Prevention**: JPA `@Version` optimistic locking returning HTTP `409 Conflict` instead of overwriting concurrent edits.
+
+### Real-Time Collaboration, Search & Rich Discussions
+- **Live SSE Hub (`/api/v1/events/stream`)**: Real-time Server-Sent Events pushing instant unread notification updates and live project board refreshes (`board_updated`) across connected teammates.
+- **Global Quick Search (`Ctrl+K` / `Cmd+K`)**: Instant tenant-scoped search across accessible workspaces, projects, and tasks (including task keys).
+- **Rich Markdown & Discussions**:
+  - Markdown text editor and comment composer featuring `@mention` autocomplete, pasted/embedded screenshot compression, lightbox preview, and image downloads.
+  - Threaded **Reply Quotes** (`parentCommentId`), **Emoji Reactions** (`👍`, `❤️`, `🎉`, `👀`), and inline comment editing/deletion.
+
+### Security, Preferences, Reminders & Theme UX
+- **JWT + Refresh Token Rotation**: Short-lived JWT access tokens in client memory paired with SHA-256 hashed opaque refresh tokens in `HttpOnly`, `SameSite=Lax` cookies with reuse detection.
+- **Forgot / Reset Password Flow**: Cryptographically random, 30-minute expiring reset tokens (`password_reset_tokens`) that invalidate prior active sessions upon reset.
+- **Active Session Management**: View active browser/device sessions (`GET /api/v1/auth/sessions`), identify the current session, revoke individual sessions, or sign out all other devices remotely.
+- **Notification Preferences & Due-Date Reminders**: Per-user mute controls (`user_preferences`) respected by `NotificationService`, paired with a scheduled 24-hour due-date reminder job (`DueDateReminderScheduler` with `@EnableScheduling`).
+- **Default Dark Mode & Viewport-Locked Scrollable Grids**: Opens cleanly in **Dark Mode** across all pages (including Auth screens with a quick Light/Dark toggle persisted via `ThemeContext` and `user_preferences`), paired with independently scrollable data grids and sticky headers so headers, filters, and pagination never scroll out of view.
+
+### Analytics & WorkSphere Gemini AI Assistant
+- **Visual Analytics & CSV Export**: Interactive inline SVG **Priority Donut Chart**, **Stage Distribution Bars**, and **Assignee Workload Bar Chart** (`tasksByAssignee`), plus one-click CSV export.
+- **WorkSphere AI Assistant (Gemini API + SSE)**:
+  - Context-aware floating assistant streaming status updates and Markdown tokens via SSE.
+  - **Persistent Conversation History**: Save, revisit, continue, and delete past AI threads (`ai_conversations`, `ai_messages`).
+  - **Confirmation-Gated AI Actions**: Read-only queries paired with safe `propose_create_task` and `propose_move_task_stage` tools that render preview cards requiring explicit user **Confirm & Execute** approval before modifying board state.
 
 ---
 
@@ -33,66 +61,76 @@ Modern software teams often juggle multiple disjointed tools for project trackin
 
 | Layer | Technologies |
 |---|---|
-| **Backend** | Java 21, Spring Boot 3.4.5, Spring Security, Spring Data JPA, Hibernate |
-| **AI Integration** | Google Gemini API (`gemini-2.5-flash`), Function Calling, Server-Sent Events (SSE) |
-| **Database** | MySQL 8.x (InnoDB, UUID `CHAR(36)` Primary Keys), Flyway Migrations (`V1`–`V7`) |
-| **Security** | JWT (io.jsonwebtoken JJWT 0.12.6), BCrypt Password Hashing, CORS, HttpOnly Cookies |
+| **Backend** | Java 21, Spring Boot 3.4.5, Spring Security, Spring Data JPA, Hibernate, Spring Scheduling |
+| **Real-Time & AI** | Google Gemini API (`gemini-2.5-flash`), Function Calling, Server-Sent Events (`SseEmitter`) |
+| **Database** | MySQL 8.x (InnoDB, UUID `CHAR(36)` Primary Keys), Flyway Migrations (`V1`–`V8`) |
+| **Security** | JWT (`jjwt` 0.12.6), BCrypt Password Hashing, CORS, `HttpOnly` Refresh Cookies |
 | **API Documentation** | OpenAPI 3.0, Swagger UI (`springdoc-openapi`) |
-| **Testing** | JUnit 5, Mockito, Spring Security Test, H2 In-Memory DB (MySQL Mode) |
+| **Testing** | JUnit 5, Mockito, Spring Security Test, H2 In-Memory DB (`MODE=MySQL`) |
 | **Frontend** | React 19, TypeScript, Vite, Tailwind CSS v4, React Router v7, Lucide Icons |
-| **DevOps & Containers** | Docker, Multi-Stage Dockerfiles, Docker Compose, GitHub Actions CI |
+| **DevOps & CI** | Docker, Multi-Stage Dockerfiles, Docker Compose, GitHub Actions CI (`ci.yml`) |
 
 ---
 
 ## 4. Architecture & Data Flow
 
-WorkSphere is structured as a **Modular Monolith** for maintainability, clean domain boundaries, and high cohesion:
+WorkSphere is structured as a **Modular Monolith** for clean domain boundaries, transactional integrity, and straightforward deployment:
 
 ```
-[ React + TypeScript SPA ] (Vite / Tailwind CSS)
+[ React 19 + TypeScript SPA ] (Vite / Tailwind CSS v4 / Dark Mode Default)
             │
-            ▼ HTTP / REST (JSON + JWT Bearer + HttpOnly Cookie)
-┌────────────────────────────────────────────────────────┐
-│ Spring Boot 3.4 Modular Backend                        │
-│ ┌────────────────────────────────────────────────────┐ │
-│ │ Security Filter Chain (JwtAuthenticationFilter)   │ │
-│ └─────────────────────────┬──────────────────────────┘ │
-│                           ▼                            │
-│  Controllers (Auth, Workspace, Project, Task, etc.)   │
-│                           │                            │
-│                           ▼                            │
-│  Services (AuthService, WorkspaceAccessService, etc.)  │
-│  - RBAC verification                                   │
-│  - Domain rules & concurrency checks                   │
-│                           │                            │
-│                           ▼                            │
-│  Repositories (Spring Data JPA / Hibernate)            │
-└───────────────────────────┬────────────────────────────┘
-                            ▼
-              [ MySQL 8 Relational Database ]
+            ├──► REST (JSON + JWT Bearer + HttpOnly Refresh Cookie)
+            └──► SSE Streams (/api/v1/events/stream & /api/v1/ai/query/stream)
+                        │
+┌───────────────────────▼──────────────────────────────────────────────┐
+│ Spring Boot 3.4 Modular Monolith                                     │
+│ ┌──────────────────────────────────────────────────────────────────┐ │
+│ │ Security Filter Chain (JwtAuthenticationFilter)                  │ │
+│ └─────────────────────────────┬────────────────────────────────────┘ │
+│                               ▼                                      │
+│  Controllers (Auth, Workspace, Project, Stage, Task, Collaboration,  │
+│               Comment, Search, Realtime, Preferences, Analytics, AI) │
+│                               │                                      │
+│                               ▼                                      │
+│  Services & Schedulers (RBAC checks, @Version concurrency,           │
+│                         ActivityLogService, DueDateReminderScheduler)│
+│                               │                                      │
+│                               ▼                                      │
+│  Repositories (Spring Data JPA / Hibernate, ddl-auto: validate)      │
+└───────────────────────────────┬──────────────────────────────────────┘
+                                ▼
+                  [ MySQL 8 Relational Database ] (Flyway V1–V8)
 ```
 
 ---
 
-## 5. Relational Database Design (ER Diagram)
+## 5. Relational Database Design (ER Overview)
 
-The database schema utilizes UUIDs (`CHAR(36)`) for all primary keys with strict foreign key constraints and indexes on lookup paths:
+All entities use UUID (`CHAR(36)`) primary keys with foreign keys, cascade rules, and query indexes managed via Flyway (`V1`–`V8`):
 
 ```mermaid
 erDiagram
     users ||--o{ workspaces : owns
     users ||--o{ workspace_members : joins
-    users ||--o{ refresh_tokens : owns
-    users ||--o{ tasks : assigned
-    users ||--o{ comments : writes
-    users ||--o{ notifications : receives
-    workspaces ||--o{ workspace_members : contains
+    users ||--o{ refresh_tokens : holds
+    users ||--o{ password_reset_tokens : requests
+    users ||--|| user_preferences : configures
+    users ||--o{ ai_conversations : starts
+    workspaces ||--o{ workspace_members : has
     workspaces ||--o{ projects : contains
     workspaces ||--o{ invitations : issues
-    workspaces ||--o{ activity_logs : tracks
-    projects ||--o{ project_members : contains
+    workspaces ||--o{ activity_logs : records
+    projects ||--o{ project_members : has
+    projects ||--o{ project_stages : defines
+    projects ||--o{ project_labels : defines
     projects ||--o{ tasks : contains
+    tasks ||--o{ task_subtasks : splits_into
+    tasks ||--o{ task_attachments : stores
+    tasks ||--o{ task_labels : tagged_with
+    tasks ||--o{ task_watchers : watched_by
     tasks ||--o{ comments : has
+    comments ||--o{ comment_reactions : receives
+    ai_conversations ||--o{ ai_messages : stores
 ```
 
 ---
@@ -104,101 +142,125 @@ WorkSphere/
 ├── backend/
 │   ├── src/main/java/com/worksphere/
 │   │   ├── config/            # SecurityConfig, OpenApiConfig
-│   │   ├── common/            # DTOs, GlobalExceptionHandler, Exceptions
-│   │   ├── security/          # JwtService, Filter, UserPrincipal
-│   │   ├── auth/              # AuthService, AuthController, Tokens
-│   │   ├── user/              # User entity, UserRepository
-│   │   ├── workspace/         # Workspaces, Members, Invitations
-│   │   ├── project/           # Projects, ProjectMembers
-│   │   ├── stage/             # Custom Kanban project stages
-│   │   ├── task/              # Tasks, Kanban, @Version Concurrency
-│   │   ├── comment/           # Task discussions & @mention notifications
-│   │   ├── notification/      # Notifications
-│   │   ├── activity/          # Activity audit logs
-│   │   ├── analytics/         # Workspace & Project analytics
-│   │   └── ai/                # Gemini AI client, tenant-scoped tools & SSE controller
+│   │   ├── common/            # ApiResponse, PagedResponse, GlobalExceptionHandler
+│   │   ├── security/          # JwtService, JwtAuthenticationFilter, UserPrincipal
+│   │   ├── auth/              # Login, Register, Refresh Rotation, Forgot/Reset Password, Sessions
+│   │   ├── user/              # User entity, UserPreferences & UserPreferencesController
+│   │   ├── workspace/         # Workspaces, Members, Leave Workspace, Invitations
+│   │   ├── project/           # Projects (Keys/Seq), ProjectMembers (CRUD + Roles)
+│   │   ├── stage/             # Custom Kanban stages & reordering
+│   │   ├── task/              # Tasks (@Version, Keys), TaskCollaborationController/Service
+│   │   ├── comment/           # Threaded comments, @mentions, Emoji reactions
+│   │   ├── notification/      # NotificationService, DueDateReminderScheduler
+│   │   ├── activity/          # Workspace & Task activity audit logs
+│   │   ├── search/            # Global tenant-scoped SearchController/Service
+│   │   ├── realtime/          # SSE RealtimeEventService & RealtimeController
+│   │   ├── analytics/         # Workspace & Project analytics (incl. workload)
+│   │   └── ai/                # Gemini client, persistent AI conversations & proposal tools
 │   ├── src/main/resources/
 │   │   ├── application.yml
-│   │   └── db/migration/      # Flyway SQL migrations (V1 to V7)
-│   ├── src/test/java/         # JUnit & Mockito unit/integration test suites
+│   │   └── db/migration/      # Flyway SQL migrations (V1 to V8)
+│   ├── src/test/java/         # JUnit 5 & Mockito unit + integration tests (59 tests)
 │   ├── pom.xml
 │   └── Dockerfile
 │
 ├── frontend/
 │   ├── src/
-│   │   ├── api/               # API client (JWT refresh, SSE stream) and endpoints
-│   │   ├── context/           # AuthContext (token handling, user state)
-│   │   ├── components/        # Layout, Navbar, Sidebar, ConfirmDialog, RichTextEditor, etc.
-│   │   ├── features/          # AI Assistant, Auth, Dashboard, Workspaces, Projects, Kanban, Tasks, Analytics, Profile
+│   │   ├── api/               # REST & SSE GET/POST fetch clients + endpoint wrappers
+│   │   ├── context/           # AuthContext, ThemeContext (Dark default + synced prefs)
+│   │   ├── components/        # Layout, Navbar, Sidebar, GlobalSearchModal, ConfirmDialog, RichTextEditor
+│   │   ├── features/
+│   │   │   ├── ai/            # AiAssistantWidget (streaming, history drawer, confirm actions)
+│   │   │   ├── auth/          # Login, Register, ForgotPassword, ResetPassword, AuthThemeToggle
+│   │   │   ├── dashboard/     # Workspace & deliverables overview
+│   │   │   ├── workspace/     # WorkspacesPage, WorkspaceDetailsPage (Projects/Members/Activity/Invites), InvitationsPage
+│   │   │   ├── projects/      # ProjectsPage, ProjectDetailsPage, ProjectViews (List/Calendar), ProjectTeamModal, TaskExtrasPanel
+│   │   │   ├── tasks/         # MyTasksPage (filters, sorting, task keys, subtasks/labels)
+│   │   │   ├── comments/      # RichCommentEditor (@mentions, paste images) & RichCommentContent
+│   │   │   ├── analytics/     # SVG Donut & Workload charts + CSV export
+│   │   │   ├── notifications/ # In-app notifications center
+│   │   │   └── profile/       # Avatar/password update, mute preferences & active sessions
 │   │   ├── routes/            # ProtectedRoute, AppRoutes
-│   │   ├── types/             # TypeScript contract definitions
+│   │   ├── types/             # TypeScript API contracts
 │   │   ├── utils/             # Media download helpers
+│   │   ├── index.css          # Tailwind v4 setup, .app-scroll, comprehensive Dark Mode styles
 │   │   └── App.tsx
+│   ├── index.html             # Pre-render Dark Mode initialization
 │   ├── package.json
 │   ├── vite.config.ts
 │   └── Dockerfile
 │
 ├── docs/
-│   └── api-documentation.md   # Complete REST endpoint specifications
-├── .github/workflows/ci.yml   # Automated GitHub Actions test pipeline
-├── docker-compose.yml         # Full-stack container deployment
+│   └── api-documentation.md   # REST endpoint specifications
+├── .github/workflows/ci.yml   # GitHub Actions CI (backend Maven test + frontend build & lint)
+├── docker-compose.yml         # Full-stack container orchestration
 └── README.md
 ```
 
 ---
 
-## 7. Getting Started
+## 7. Key API Modules Overview
+
+- **Auth & Sessions (`/api/v1/auth`):** `/register`, `/login`, `/refresh`, `/logout`, `/me`, `/password`, `/forgot-password`, `/reset-password`, `/sessions`, `/sessions/{id}`
+- **Preferences (`/api/v1/users/me/preferences`):** `GET`, `PUT` (notification mutes & theme)
+- **Workspaces & Invites (`/api/v1/workspaces`, `/api/v1/invitations`):** CRUD, member roles, `DELETE /workspaces/{id}/members/me`, `GET /workspaces/{id}/activities`, pending invites & token accept/decline
+- **Projects & Stages (`/api/v1/projects`, `/api/v1/stages`):** CRUD, team members (`GET/POST/PUT/DELETE`), custom stage CRUD & reorder, project labels (`GET/POST /projects/{id}/labels`)
+- **Tasks & Collaboration (`/api/v1/tasks`):** CRUD, stage/assignee updates, `POST /tasks/{id}/watch`, `POST /tasks/{id}/clone`, `GET /tasks/{id}/activities`, subtasks, labels, file attachments & downloads (`/attachments/{id}/download`), comments (`POST /tasks/{id}/comments`, `POST /comments/{id}/reactions`)
+- **Search, Analytics, Real-Time & AI:**
+  - `GET /api/v1/search?q=...`
+  - `GET /api/v1/workspaces/{id}/analytics`, `GET /api/v1/projects/{id}/analytics`
+  - `GET /api/v1/events/stream` (SSE live updates)
+  - `GET /api/v1/ai/status`, `POST /api/v1/ai/query/stream`, `GET/DELETE /api/v1/ai/conversations`, `POST /api/v1/ai/actions/execute`
+
+---
+
+## 8. Getting Started
 
 ### Prerequisites
-
 - **Java 21**
 - **Node.js 20+**
-- **MySQL 8.0+**
+- **MySQL 8.0+** (with database schema `worksphere` created)
 
 ### Local Development Setup
 
 #### 1. Backend
-
-Navigate to `backend` and run the Spring Boot application:
-
 ```bash
 cd backend
 
 # Optional: enable the WorkSphere AI Assistant via Gemini API
 export GEMINI_API_KEY="your-gemini-api-key"   # PowerShell: $env:GEMINI_API_KEY="your-gemini-api-key"
 
-# Execute unit and integration tests (using embedded H2 in MySQL mode)
+# Run all backend unit & integration tests (59 tests on embedded H2 in MySQL mode)
 ./mvnw test
 
 # Start the Spring Boot backend
 ./mvnw spring-boot:run
 ```
-
-The backend starts at `http://localhost:8080`.  
+- API Base URL: `http://localhost:8080/api/v1`
 - Swagger UI: `http://localhost:8080/swagger-ui.html`
-- Health check: `http://localhost:8080/actuator/health`
+- Health Check: `http://localhost:8080/actuator/health`
 
 #### 2. Frontend
-
-In a separate terminal, navigate to `frontend`:
-
 ```bash
 cd frontend
 
 # Install dependencies
 npm install
 
-# Start Vite development server
+# Start Vite development server (with proxy to backend)
 npm run dev
-```
 
-Open `http://localhost:5173` in your browser.
+# Production build & lint verification
+npm run build
+npm run lint
+```
+- Open `http://localhost:5173` in your browser.
 
 ---
 
-## 8. Docker Deployment
+## 9. Docker Deployment
 
-To launch the full stack (MySQL, Redis, Spring Boot backend, and Nginx frontend) in containers (optionally place `GEMINI_API_KEY=...` in a root `.env` file first):
+To launch the full stack (MySQL, Redis, Spring Boot backend, and Nginx frontend) with containers (optionally set `GEMINI_API_KEY=...` in a root `.env` file first):
 
 ```bash
 docker compose up --build -d
@@ -216,11 +278,9 @@ docker compose down
 
 ---
 
-## 9. Interview Talking Points
+## 10. Engineering & Architecture Highlights
 
-- **Why Modular Monolith?** Avoids premature distributed-system complexity and network overhead while maintaining strict domain encapsulation that can be split into microservices if scaling requirements demand it.
-- **JWT & Refresh Token Architecture**: Access tokens are short-lived (15 min) and held in client memory. Refresh tokens are cryptographically random opaque tokens stored as SHA-256 hashes in MySQL, rotated upon use, and transmitted via `HttpOnly`, `SameSite=Lax` cookies.
-- **Cross-Workspace Data Isolation**: Workspace boundaries are verified at the service layer via `WorkspaceAccessService.requireMembership()` before performing any read or write operation.
-- **Lost Update Prevention**: JPA `@Version` optimistic locking ensures concurrent edits to tasks fail fast with an HTTP 409 Conflict instead of silently overwriting teammate updates.
-- **Database Evolution**: Zero schema drifts via Flyway migrations (`V1`–`V7`) with `ddl-auto: validate` in production.
-- **Tenant-Safe AI Tool Calling & SSE Streaming**: Instead of raw text-to-SQL, the Gemini assistant invokes read-only Spring tools bounded by `WorkspaceAccessService` and `SecurityUtils`, strips base64 images before prompting, and streams live status + tokens over `SseEmitter`.
+- **Modular Monolith with Strict Tenant Isolation**: Every workspace, project, stage, task, search, and AI query enforces `WorkspaceAccessService.requireMembership()` before reading or writing domain entities.
+- **Cryptographically Hardened Auth & Sessions**: In-memory short-lived JWTs paired with SHA-256 hashed refresh and password-reset tokens, reuse detection, and per-device session tracking/revocation.
+- **Confirmation-Gated AI Tool Execution**: Gemini never executes raw SQL or unverified mutations; write intentions (`propose_create_task`, `propose_move_task_stage`) generate structured confirmation cards executed only upon explicit user action.
+- **Schema Integrity Across Environments**: Flyway (`V1`–`V8`) combined with Hibernate `ddl-auto: validate` verified continuously against both MySQL 8 and H2 `MODE=MySQL`.

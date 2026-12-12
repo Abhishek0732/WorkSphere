@@ -12,16 +12,28 @@ import {
   FolderKanban,
   CheckSquare2,
   Square,
+  History,
+  Trash2,
+  CheckCircle2,
+  Play,
 } from 'lucide-react';
 import { aiApi } from '../../api/endpoints';
 import { RichCommentContent } from '../comments/RichCommentContent';
-import type { AiChatMessage, AiReference, AiStatus } from '../../types';
+import type {
+  AiActionProposal,
+  AiChatMessage,
+  AiConversationSummary,
+  AiReference,
+  AiStatus,
+} from '../../types';
 
 interface UiMessage {
   id: string;
   role: 'user' | 'assistant';
   content: string;
   references?: AiReference[];
+  proposedActions?: AiActionProposal[];
+  executedActionIndexes?: number[];
   streaming?: boolean;
   error?: boolean;
 }
@@ -43,6 +55,10 @@ export const AiAssistantWidget: React.FC = () => {
   const [isOpen, setIsOpen] = useState(false);
   const [status, setStatus] = useState<AiStatus | null>(null);
   const [messages, setMessages] = useState<UiMessage[]>([]);
+  const [conversationId, setConversationId] = useState<string | undefined>(undefined);
+  const [conversations, setConversations] = useState<AiConversationSummary[]>([]);
+  const [showHistory, setShowHistory] = useState(false);
+  const [executingKey, setExecutingKey] = useState<string | null>(null);
   const [input, setInput] = useState('');
   const [isSending, setIsSending] = useState(false);
   const [streamStatus, setStreamStatus] = useState<string | null>(null);
@@ -115,6 +131,10 @@ export const AiAssistantWidget: React.FC = () => {
       .status()
       .then(setStatus)
       .catch(() => null);
+    aiApi
+      .listConversations()
+      .then(setConversations)
+      .catch(() => null);
     setTimeout(() => inputRef.current?.focus(), 50);
   }, [isOpen]);
 
@@ -147,8 +167,70 @@ export const AiAssistantWidget: React.FC = () => {
   const resetConversation = () => {
     stopStreaming();
     setMessages([]);
+    setConversationId(undefined);
+    setShowHistory(false);
     setStreamStatus(null);
     setIsSending(false);
+  };
+
+  const handleLoadConversation = async (id: string) => {
+    try {
+      stopStreaming();
+      const detail = await aiApi.getConversation(id);
+      setConversationId(detail.id);
+      setMessages(
+        detail.messages.map((m) => ({
+          id: m.id,
+          role: m.role === 'assistant' ? 'assistant' : 'user',
+          content: m.content,
+          references: m.references,
+        }))
+      );
+      setShowHistory(false);
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleDeleteConversation = async (e: React.MouseEvent, id: string) => {
+    e.stopPropagation();
+    try {
+      await aiApi.deleteConversation(id);
+      setConversations((prev) => prev.filter((c) => c.id !== id));
+      if (conversationId === id) {
+        resetConversation();
+      }
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleExecuteProposal = async (msgId: string, actionIdx: number, proposal: AiActionProposal) => {
+    const key = `${msgId}:${actionIdx}`;
+    setExecutingKey(key);
+    try {
+      const res = await aiApi.executeAction(proposal.actionType, proposal.payload);
+      setMessages((prev) => [
+        ...prev.map((m) =>
+          m.id === msgId
+            ? {
+                ...m,
+                executedActionIndexes: [...(m.executedActionIndexes || []), actionIdx],
+              }
+            : m
+        ),
+        {
+          id: `exec-${Date.now()}`,
+          role: 'assistant',
+          content: `Executed: **${res.message || proposal.summary}**`,
+        },
+      ]);
+      window.dispatchEvent(new CustomEvent('board:updated'));
+    } catch (err: unknown) {
+      alert(err instanceof Error ? err.message : 'Failed to execute proposed action');
+    } finally {
+      setExecutingKey(null);
+    }
   };
 
   const sendQuestion = async (rawQuestion: string) => {
@@ -189,6 +271,7 @@ export const AiAssistantWidget: React.FC = () => {
           workspaceId: routeContext.workspaceId,
           projectId: routeContext.projectId,
           taskId: routeContext.taskId,
+          conversationId,
           history,
         },
         {
@@ -202,10 +285,19 @@ export const AiAssistantWidget: React.FC = () => {
             );
           },
           onDone: (payload) => {
+            if (payload.conversationId) {
+              setConversationId(payload.conversationId);
+              aiApi.listConversations().then(setConversations).catch(() => null);
+            }
             setMessages((prev) =>
               prev.map((m) =>
                 m.id === assistantMsgId
-                  ? { ...m, streaming: false, references: payload.references }
+                  ? {
+                      ...m,
+                      streaming: false,
+                      references: payload.references,
+                      proposedActions: payload.proposedActions,
+                    }
                   : m
               )
             );
@@ -302,6 +394,19 @@ export const AiAssistantWidget: React.FC = () => {
             </div>
 
             <div className="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                onClick={() => setShowHistory((prev) => !prev)}
+                title="Saved conversations"
+                aria-label="Saved conversations"
+                className={`rounded-lg p-1.5 transition-colors cursor-pointer ${
+                  showHistory
+                    ? 'bg-indigo-100 text-indigo-700'
+                    : 'text-slate-400 hover:bg-slate-200/70 hover:text-slate-700'
+                }`}
+              >
+                <History className="h-4 w-4" />
+              </button>
               {messages.length > 0 && (
                 <button
                   type="button"
@@ -337,7 +442,52 @@ export const AiAssistantWidget: React.FC = () => {
             </div>
           )}
 
-          {/* Conversation Messages */}
+          {/* History Drawer */}
+          {showHistory ? (
+            <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-2 bg-white">
+              <div className="flex items-center justify-between mb-2">
+                <p className="text-xs font-bold text-slate-700 uppercase tracking-wider">Recent Chats</p>
+                <button
+                  type="button"
+                  onClick={resetConversation}
+                  className="text-xs font-semibold text-indigo-600 hover:text-indigo-700 cursor-pointer"
+                >
+                  + New Chat
+                </button>
+              </div>
+              {conversations.length === 0 ? (
+                <p className="text-xs text-slate-400 py-6 text-center">No saved conversations yet.</p>
+              ) : (
+                conversations.map((conv) => (
+                  <div
+                    key={conv.id}
+                    onClick={() => handleLoadConversation(conv.id)}
+                    className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2.5 cursor-pointer transition-colors ${
+                      conversationId === conv.id
+                        ? 'border-indigo-300 bg-indigo-50/70'
+                        : 'border-slate-200 hover:bg-slate-50'
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <p className="text-xs font-semibold text-slate-800 truncate">{conv.title}</p>
+                      <p className="text-[10px] text-slate-400">
+                        {new Date(conv.updatedAt || conv.createdAt).toLocaleString()}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={(e) => handleDeleteConversation(e, conv.id)}
+                      className="rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600 cursor-pointer shrink-0"
+                      title="Delete conversation"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                ))
+              )}
+            </div>
+          ) : (
+          /* Conversation Messages */
           <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-4 bg-white">
             {messages.length === 0 ? (
               <div className="space-y-4 py-2">
@@ -408,6 +558,39 @@ export const AiAssistantWidget: React.FC = () => {
                     </div>
                   )}
 
+                  {msg.proposedActions && msg.proposedActions.length > 0 && (
+                    <div className="mt-2 space-y-2 w-full max-w-[95%]">
+                      {msg.proposedActions.map((proposal, idx) => {
+                        const alreadyExecuted = msg.executedActionIndexes?.includes(idx);
+                        const isRunning = executingKey === `${msg.id}:${idx}`;
+                        return (
+                          <div
+                            key={`${msg.id}-act-${idx}`}
+                            className="rounded-xl border border-indigo-200 bg-indigo-50/70 p-2.5 text-xs space-y-2"
+                          >
+                            <p className="font-semibold text-indigo-900">{proposal.summary}</p>
+                            {alreadyExecuted ? (
+                              <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700">
+                                <CheckCircle2 className="h-3.5 w-3.5" />
+                                <span>Applied to board</span>
+                              </span>
+                            ) : (
+                              <button
+                                type="button"
+                                disabled={isRunning}
+                                onClick={() => handleExecuteProposal(msg.id, idx, proposal)}
+                                className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-indigo-700 disabled:opacity-50 cursor-pointer"
+                              >
+                                <Play className="h-3 w-3" />
+                                <span>{isRunning ? 'Applying...' : 'Confirm & Execute'}</span>
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+
                   {msg.references && msg.references.length > 0 && (
                     <div className="mt-2 flex flex-wrap gap-1.5 max-w-[95%]">
                       {msg.references.map((ref) => (
@@ -435,6 +618,7 @@ export const AiAssistantWidget: React.FC = () => {
 
             <div ref={scrollEndRef} />
           </div>
+          )}
 
           {/* Input Bar */}
           <form

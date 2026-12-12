@@ -12,6 +12,7 @@ public record ProjectAnalyticsResponse(
         double completionRate,
         long totalMembers,
         Map<String, Long> tasksByStatus,
-        Map<TaskPriority, Long> tasksByPriority
+        Map<TaskPriority, Long> tasksByPriority,
+        Map<String, Long> tasksByAssignee
 ) {
 }

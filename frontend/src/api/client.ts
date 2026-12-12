@@ -123,17 +123,20 @@ export interface SseEventCallbacks {
   onEvent: (event: string, data: unknown) => void;
 }
 
-export async function streamSsePost(
+async function streamSseRequest(
   endpoint: string,
-  body: unknown,
+  method: 'GET' | 'POST',
+  body: unknown | undefined,
   callbacks: SseEventCallbacks,
   signal?: AbortSignal
 ): Promise<void> {
   const buildHeaders = (token: string | null): Record<string, string> => {
     const headers: Record<string, string> = {
-      'Content-Type': 'application/json',
       Accept: 'text/event-stream',
     };
+    if (method === 'POST') {
+      headers['Content-Type'] = 'application/json';
+    }
     if (token) {
       headers['Authorization'] = `Bearer ${token}`;
     }
@@ -142,10 +145,10 @@ export async function streamSsePost(
 
   const url = `${API_BASE_URL}${endpoint}`;
   let response = await fetch(url, {
-    method: 'POST',
+    method,
     credentials: 'include',
     headers: buildHeaders(activeAccessToken),
-    body: JSON.stringify(body),
+    body: method === 'POST' ? JSON.stringify(body) : undefined,
     signal,
   });
 
@@ -153,10 +156,10 @@ export async function streamSsePost(
     const newToken = await requestTokenRefresh();
     if (newToken) {
       response = await fetch(url, {
-        method: 'POST',
+        method,
         credentials: 'include',
         headers: buildHeaders(newToken),
-        body: JSON.stringify(body),
+        body: method === 'POST' ? JSON.stringify(body) : undefined,
         signal,
       });
     }
@@ -226,4 +229,21 @@ export async function streamSsePost(
   if (buffer.trim()) {
     dispatchFrame(buffer);
   }
+}
+
+export function streamSsePost(
+  endpoint: string,
+  body: unknown,
+  callbacks: SseEventCallbacks,
+  signal?: AbortSignal
+): Promise<void> {
+  return streamSseRequest(endpoint, 'POST', body, callbacks, signal);
+}
+
+export function streamSseGet(
+  endpoint: string,
+  callbacks: SseEventCallbacks,
+  signal?: AbortSignal
+): Promise<void> {
+  return streamSseRequest(endpoint, 'GET', undefined, callbacks, signal);
 }

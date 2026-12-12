@@ -1,6 +1,8 @@
 package com.worksphere.stage.service;
 
+import com.worksphere.activity.service.ActivityLogService;
 import com.worksphere.common.exception.BadRequestException;
+import org.springframework.beans.factory.annotation.Autowired;
 import com.worksphere.common.exception.ConflictException;
 import com.worksphere.common.exception.ResourceNotFoundException;
 import com.worksphere.project.entity.Project;
@@ -32,6 +34,9 @@ public class StageService {
     private final TaskRepository taskRepository;
     private final StageMapper stageMapper;
 
+    @Autowired(required = false)
+    private ActivityLogService activityLogService;
+
     @Transactional(readOnly = true)
     public List<StageResponse> listProjectStages(UUID projectId, UUID currentUserId) {
         Project project = projectService.requireActiveProject(projectId);
@@ -62,7 +67,18 @@ public class StageService {
                 .done(Boolean.TRUE.equals(request.done()))
                 .build();
 
-        return stageMapper.toResponse(stageRepository.saveAndFlush(stage));
+        ProjectStage saved = stageRepository.saveAndFlush(stage);
+        if (activityLogService != null) {
+            activityLogService.recordByActorId(
+                    project.getWorkspace(),
+                    currentUserId,
+                    "CREATED_STAGE",
+                    "PROJECT",
+                    project.getId(),
+                    "Added stage \"" + saved.getName() + "\" to " + project.getName()
+            );
+        }
+        return stageMapper.toResponse(saved);
     }
 
     @Transactional
@@ -86,6 +102,16 @@ public class StageService {
         ProjectStage saved = stageRepository.saveAndFlush(stage);
         if (nameChanged) {
             taskRepository.updateStatusForStage(stageId, saved.getName());
+            if (activityLogService != null) {
+                activityLogService.recordByActorId(
+                        stage.getProject().getWorkspace(),
+                        currentUserId,
+                        "RENAMED_STAGE",
+                        "PROJECT",
+                        stage.getProject().getId(),
+                        "Renamed stage to \"" + saved.getName() + "\" in " + stage.getProject().getName()
+                );
+            }
         }
 
         return stageMapper.toResponse(saved);
@@ -129,6 +155,20 @@ public class StageService {
             throw new BadRequestException("Move or delete all tasks in this stage before deleting it");
         }
 
+        String stageName = stage.getName();
+        String projectName = stage.getProject().getName();
+        UUID deletedProjectId = stage.getProject().getId();
+        var workspace = stage.getProject().getWorkspace();
         stageRepository.delete(stage);
+        if (activityLogService != null) {
+            activityLogService.recordByActorId(
+                    workspace,
+                    currentUserId,
+                    "DELETED_STAGE",
+                    "PROJECT",
+                    deletedProjectId,
+                    "Deleted stage \"" + stageName + "\" from " + projectName
+            );
+        }
     }
 }

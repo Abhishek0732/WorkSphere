@@ -94,6 +94,13 @@ public class AnalyticsService {
             priorityMap.put(priority, count);
         }
 
+        Map<String, Long> assigneeMap = new LinkedHashMap<>();
+        for (Object[] row : taskRepository.countTasksByAssigneeForProject(projectId)) {
+            String assignee = (String) row[0];
+            Long count = (Long) row[1];
+            assigneeMap.put(assignee, count);
+        }
+
         long completed = taskRepository.countCompletedForProject(projectId);
         long overdue = taskRepository.countOverdueForProject(projectId, Instant.now());
         double completionRate = totalTasks > 0 ? (double) completed / totalTasks * 100.0 : 0.0;
@@ -106,7 +113,8 @@ public class AnalyticsService {
                 Math.round(completionRate * 10.0) / 10.0,
                 totalMembers,
                 statusMap,
-                priorityMap
+                priorityMap,
+                assigneeMap
         );
     }
 

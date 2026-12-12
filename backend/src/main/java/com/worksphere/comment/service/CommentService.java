@@ -1,28 +1,41 @@
 package com.worksphere.comment.service;
 
+import com.worksphere.activity.service.ActivityLogService;
 import com.worksphere.comment.dto.CommentRequest;
 import com.worksphere.comment.dto.CommentResponse;
+import com.worksphere.comment.dto.ReactionSummaryDto;
 import com.worksphere.comment.entity.Comment;
+import com.worksphere.comment.entity.CommentReaction;
 import com.worksphere.comment.mapper.CommentMapper;
+import com.worksphere.comment.repository.CommentReactionRepository;
 import com.worksphere.comment.repository.CommentRepository;
 import com.worksphere.common.dto.PagedResponse;
+import com.worksphere.common.exception.BadRequestException;
 import com.worksphere.common.exception.ForbiddenException;
 import com.worksphere.common.exception.ResourceNotFoundException;
 import com.worksphere.notification.service.NotificationService;
+import com.worksphere.realtime.service.RealtimeEventService;
 import com.worksphere.task.entity.Task;
+import com.worksphere.task.entity.TaskWatcher;
 import com.worksphere.task.repository.TaskRepository;
+import com.worksphere.task.repository.TaskWatcherRepository;
 import com.worksphere.user.entity.User;
 import com.worksphere.user.enums.Role;
 import com.worksphere.user.repository.UserRepository;
 import com.worksphere.workspace.entity.WorkspaceMember;
 import com.worksphere.workspace.repository.WorkspaceMemberRepository;
 import com.worksphere.workspace.service.WorkspaceAccessService;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.regex.Pattern;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
@@ -42,6 +55,15 @@ public class CommentService {
     private final NotificationService notificationService;
     private final CommentMapper commentMapper;
 
+    @Autowired(required = false)
+    private CommentReactionRepository reactionRepository;
+    @Autowired(required = false)
+    private TaskWatcherRepository watcherRepository;
+    @Autowired(required = false)
+    private ActivityLogService activityLogService;
+    @Autowired(required = false)
+    private RealtimeEventService realtimeEventService;
+
     @Transactional
     public CommentResponse addComment(UUID taskId, CommentRequest request, UUID currentUserId) {
         Task task = taskRepository.findByIdWithDetails(taskId)
@@ -51,17 +73,37 @@ public class CommentService {
         User author = userRepository.findById(currentUserId)
                 .orElseThrow(() -> new ResourceNotFoundException("User not found"));
 
+        UUID parentCommentId = request.parentCommentId();
+        if (parentCommentId != null) {
+            Comment parent = commentRepository.findByIdWithDetails(parentCommentId)
+                    .orElseThrow(() -> new ResourceNotFoundException("Parent comment not found"));
+            if (!parent.getTask().getId().equals(taskId)) {
+                throw new BadRequestException("Parent comment does not belong to this task");
+            }
+        }
+
         String content = request.content().trim();
         Comment comment = Comment.builder()
                 .task(task)
                 .author(author)
                 .content(content)
+                .parentCommentId(parentCommentId)
                 .build();
 
         Comment saved = commentRepository.save(comment);
         Set<UUID> notifiedIds = notifyMentionedMembers(task, author, content, Set.of());
-        notifyAssigneeOnComment(task, author, content, notifiedIds);
-        return commentMapper.toResponse(saved);
+        notifyAssigneeAndWatchersOnComment(task, author, content, notifiedIds);
+
+        if (activityLogService != null) {
+            activityLogService.record(task.getProject().getWorkspace(), author, "ADDED_COMMENT",
+                    "TASK", taskId, "Commented: " + buildNotificationPreview(stripImages(content)));
+        }
+        if (realtimeEventService != null) {
+            realtimeEventService.sendToWorkspaceMembers(task.getProject().getWorkspace().getId(),
+                    "board_updated", Map.of("type", "COMMENT_ADDED", "projectId", task.getProject().getId(), "taskId", taskId));
+        }
+
+        return enrichSingle(saved, currentUserId);
     }
 
     @Transactional(readOnly = true)
@@ -70,9 +112,20 @@ public class CommentService {
                 .orElseThrow(() -> new ResourceNotFoundException("Task not found"));
         workspaceAccessService.requireMembership(task.getProject().getWorkspace().getId(), currentUserId);
 
-        Page<CommentResponse> page = commentRepository.findAllByTaskIdWithAuthor(taskId, pageable)
-                .map(commentMapper::toResponse);
-        return PagedResponse.from(page);
+        Page<Comment> entityPage = commentRepository.findAllByTaskIdWithAuthor(taskId, pageable);
+        if (entityPage.isEmpty()) {
+            return PagedResponse.from(entityPage.map(commentMapper::toResponse));
+        }
+
+        List<CommentResponse> enriched = enrichComments(entityPage.getContent(), currentUserId);
+        return new PagedResponse<>(
+                enriched,
+                entityPage.getNumber(),
+                entityPage.getSize(),
+                entityPage.getTotalElements(),
+                entityPage.getTotalPages(),
+                entityPage.isLast()
+        );
     }
 
     @Transactional
@@ -95,7 +148,7 @@ public class CommentService {
         Set<UUID> previouslyMentioned = findMentionedUserIds(members, previousContent);
         notifyMentionedMembers(task, comment.getAuthor(), newContent, previouslyMentioned);
 
-        return commentMapper.toResponse(saved);
+        return enrichSingle(saved, currentUserId);
     }
 
     @Transactional
@@ -114,6 +167,84 @@ public class CommentService {
         }
 
         commentRepository.delete(comment);
+    }
+
+    @Transactional
+    public List<ReactionSummaryDto> toggleReaction(UUID commentId, String emoji, UUID currentUserId) {
+        Comment comment = commentRepository.findByIdWithDetails(commentId)
+                .orElseThrow(() -> new ResourceNotFoundException("Comment not found"));
+        workspaceAccessService.requireMembership(comment.getTask().getProject().getWorkspace().getId(), currentUserId);
+
+        String trimmedEmoji = emoji.trim();
+        if (reactionRepository != null) {
+            var existing = reactionRepository.findByCommentIdAndUserIdAndEmoji(commentId, currentUserId, trimmedEmoji);
+            if (existing.isPresent()) {
+                reactionRepository.delete(existing.get());
+            } else {
+                reactionRepository.save(CommentReaction.builder()
+                        .commentId(commentId)
+                        .userId(currentUserId)
+                        .emoji(trimmedEmoji)
+                        .build());
+            }
+            return summarizeReactions(reactionRepository.findAllByCommentId(commentId), currentUserId);
+        }
+        return List.of();
+    }
+
+    private CommentResponse enrichSingle(Comment comment, UUID currentUserId) {
+        return enrichComments(List.of(comment), currentUserId).get(0);
+    }
+
+    private List<CommentResponse> enrichComments(List<Comment> comments, UUID currentUserId) {
+        Map<UUID, Comment> byId = new HashMap<>();
+        List<UUID> missingParentIds = new ArrayList<>();
+        for (Comment c : comments) {
+            byId.put(c.getId(), c);
+        }
+        for (Comment c : comments) {
+            if (c.getParentCommentId() != null && !byId.containsKey(c.getParentCommentId())) {
+                missingParentIds.add(c.getParentCommentId());
+            }
+        }
+        if (!missingParentIds.isEmpty()) {
+            for (Comment parent : commentRepository.findAllById(missingParentIds)) {
+                byId.put(parent.getId(), parent);
+            }
+        }
+
+        Map<UUID, List<CommentReaction>> reactionsByComment = new HashMap<>();
+        if (reactionRepository != null) {
+            List<UUID> commentIds = comments.stream().map(Comment::getId).toList();
+            for (CommentReaction r : reactionRepository.findAllByCommentIdIn(commentIds)) {
+                reactionsByComment.computeIfAbsent(r.getCommentId(), k -> new ArrayList<>()).add(r);
+            }
+        }
+
+        List<CommentResponse> responses = new ArrayList<>(comments.size());
+        for (Comment c : comments) {
+            Comment parent = c.getParentCommentId() != null ? byId.get(c.getParentCommentId()) : null;
+            String parentAuthor = parent != null ? parent.getAuthor().getName() : null;
+            String parentPreview = parent != null ? buildNotificationPreview(stripImages(parent.getContent())) : null;
+            List<ReactionSummaryDto> summaries = summarizeReactions(
+                    reactionsByComment.getOrDefault(c.getId(), List.of()), currentUserId);
+            responses.add(commentMapper.toResponse(c, parentAuthor, parentPreview, summaries));
+        }
+        return responses;
+    }
+
+    private List<ReactionSummaryDto> summarizeReactions(List<CommentReaction> rows, UUID currentUserId) {
+        Map<String, long[]> counts = new LinkedHashMap<>();
+        Set<String> reacted = new HashSet<>();
+        for (CommentReaction r : rows) {
+            counts.computeIfAbsent(r.getEmoji(), k -> new long[]{0L})[0]++;
+            if (currentUserId != null && currentUserId.equals(r.getUserId())) {
+                reacted.add(r.getEmoji());
+            }
+        }
+        List<ReactionSummaryDto> out = new ArrayList<>(counts.size());
+        counts.forEach((emoji, count) -> out.add(new ReactionSummaryDto(emoji, count[0], reacted.contains(emoji))));
+        return out;
     }
 
     private Set<UUID> notifyMentionedMembers(Task task, User author, String content, Set<UUID> alreadyNotifiedUserIds) {
@@ -148,20 +279,39 @@ public class CommentService {
         return notifiedIds;
     }
 
-    private void notifyAssigneeOnComment(Task task, User author, String content, Set<UUID> alreadyNotifiedUserIds) {
+    private void notifyAssigneeAndWatchersOnComment(Task task,
+                                                    User author,
+                                                    String content,
+                                                    Set<UUID> alreadyNotifiedUserIds) {
+        Set<UUID> notified = new HashSet<>(alreadyNotifiedUserIds);
+        notified.add(author.getId());
+        String preview = buildNotificationPreview(stripImages(content));
+
         User assignee = task.getAssignee();
-        if (assignee == null || alreadyNotifiedUserIds.contains(assignee.getId())) {
-            return;
+        if (assignee != null && notified.add(assignee.getId())) {
+            notificationService.sendNotification(
+                    assignee,
+                    author.getName() + " commented on \"" + task.getTitle() + "\"",
+                    preview,
+                    "TASK_COMMENT",
+                    task.getId()
+            );
         }
 
-        String preview = buildNotificationPreview(stripImages(content));
-        notificationService.sendNotification(
-                assignee,
-                author.getName() + " commented on \"" + task.getTitle() + "\"",
-                preview,
-                "TASK_COMMENT",
-                task.getId()
-        );
+        if (watcherRepository != null) {
+            for (TaskWatcher watcher : watcherRepository.findAllByTaskIdWithUser(task.getId())) {
+                User watcherUser = watcher.getUser();
+                if (watcherUser != null && notified.add(watcherUser.getId())) {
+                    notificationService.sendNotification(
+                            watcherUser,
+                            author.getName() + " commented on watched task \"" + task.getTitle() + "\"",
+                            preview,
+                            "TASK_WATCHER",
+                            task.getId()
+                    );
+                }
+            }
+        }
     }
 
     private Set<UUID> findMentionedUserIds(List<WorkspaceMember> members, String content) {

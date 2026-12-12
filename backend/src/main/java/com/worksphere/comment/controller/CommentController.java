@@ -2,11 +2,14 @@ package com.worksphere.comment.controller;
 
 import com.worksphere.comment.dto.CommentRequest;
 import com.worksphere.comment.dto.CommentResponse;
+import com.worksphere.comment.dto.ReactionSummaryDto;
+import com.worksphere.comment.dto.ToggleReactionRequest;
 import com.worksphere.comment.service.CommentService;
 import com.worksphere.common.dto.ApiResponse;
 import com.worksphere.common.dto.PagedResponse;
 import com.worksphere.security.SecurityUtils;
 import jakarta.validation.Valid;
+import java.util.List;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Pageable;
@@ -63,5 +66,13 @@ public class CommentController {
         UUID currentUserId = SecurityUtils.getCurrentUserId();
         commentService.deleteComment(commentId, currentUserId);
         return ResponseEntity.ok(ApiResponse.ok("Comment deleted"));
+    }
+
+    @PostMapping("/comments/{id}/reactions")
+    public ResponseEntity<ApiResponse<List<ReactionSummaryDto>>> toggleReaction(
+            @PathVariable("id") UUID commentId,
+            @Valid @RequestBody ToggleReactionRequest request) {
+        UUID currentUserId = SecurityUtils.getCurrentUserId();
+        return ResponseEntity.ok(ApiResponse.ok(commentService.toggleReaction(commentId, request.emoji(), currentUserId)));
     }
 }

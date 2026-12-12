@@ -1,6 +1,8 @@
 package com.worksphere.workspace.service;
 
+import com.worksphere.activity.service.ActivityLogService;
 import com.worksphere.auth.service.TokenHashService;
+import org.springframework.beans.factory.annotation.Autowired;
 import com.worksphere.common.dto.PagedResponse;
 import com.worksphere.common.exception.BadRequestException;
 import com.worksphere.common.exception.ConflictException;
@@ -44,6 +46,9 @@ public class InvitationService {
     private final TokenHashService tokenService;
     private final WorkspaceMapper mapper;
 
+    @Autowired(required = false)
+    private ActivityLogService activityLogService;
+
     @Transactional
     public InvitationResponse inviteMember(UUID workspaceId, InviteMemberRequest request, UUID currentUserId) {
         accessService.requireAnyRole(workspaceId, currentUserId, WORKSPACE_ADMINS);
@@ -72,7 +77,18 @@ public class InvitationService {
                 .expiresAt(Instant.now().plus(INVITATION_TTL))
                 .build();
 
-        return mapper.toInvitationResponse(invitationRepository.save(invitation));
+        Invitation saved = invitationRepository.save(invitation);
+        if (activityLogService != null) {
+            activityLogService.record(
+                    workspace,
+                    inviter,
+                    "INVITED_MEMBER",
+                    "WORKSPACE",
+                    workspaceId,
+                    "Invited " + normalizedEmail + " as " + request.role().name()
+            );
+        }
+        return mapper.toInvitationResponse(saved);
     }
 
     @Transactional(readOnly = true)
@@ -128,6 +144,17 @@ public class InvitationService {
         invitation.setStatus(InvitationStatus.ACCEPTED);
         invitation.setRespondedAt(Instant.now());
         invitationRepository.save(invitation);
+
+        if (activityLogService != null) {
+            activityLogService.record(
+                    invitation.getWorkspace(),
+                    currentUser,
+                    "ACCEPTED_INVITATION",
+                    "WORKSPACE",
+                    invitation.getWorkspace().getId(),
+                    currentUser.getName() + " joined the workspace"
+            );
+        }
 
         return mapper.toMemberResponse(savedMember);
     }

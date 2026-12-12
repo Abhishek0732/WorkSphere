@@ -49,6 +49,10 @@ public class Comment {
     @Column(nullable = false, columnDefinition = "MEDIUMTEXT")
     private String content;
 
+    @JdbcTypeCode(SqlTypes.CHAR)
+    @Column(name = "parent_comment_id", columnDefinition = "CHAR(36)", length = 36)
+    private UUID parentCommentId;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 

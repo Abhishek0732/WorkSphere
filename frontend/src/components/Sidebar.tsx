@@ -101,7 +101,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ mobileOpen = false, onCloseMob
     <>
       {/* Desktop Sticky Sidebar */}
       <aside
-        className={`hidden md:flex sticky top-16 h-[calc(100vh-4rem)] shrink-0 border-r border-slate-200 bg-white flex-col justify-between transition-all duration-200 ease-in-out relative z-20 ${
+        className={`hidden md:flex sticky top-16 h-[calc(100vh-4rem)] lg:relative lg:top-0 lg:h-full shrink-0 border-r border-slate-200 bg-white flex-col justify-between transition-all duration-200 ease-in-out z-20 ${
           isCollapsed ? 'w-[72px] px-3 py-4' : 'w-64 p-4'
         }`}
       >
@@ -110,7 +110,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ mobileOpen = false, onCloseMob
           onClick={() => setIsCollapsed((prev) => !prev)}
           aria-label={isCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
           title={isCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-          className="absolute -right-3 top-6 z-30 flex h-6 w-6 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-500 shadow-xs hover:border-indigo-300 hover:bg-indigo-50 hover:text-indigo-600 transition-colors cursor-pointer"
+          className="absolute -right-3 top-6 z-30 flex h-6 w-6 items-center justify-center rounded-full border border-slate-300 bg-white text-slate-600 shadow-sm hover:border-indigo-300 hover:bg-indigo-50 hover:text-indigo-600 transition-colors cursor-pointer"
         >
           {isCollapsed ? <ChevronRight className="h-3.5 w-3.5" /> : <ChevronLeft className="h-3.5 w-3.5" />}
         </button>
