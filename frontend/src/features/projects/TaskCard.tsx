@@ -1,5 +1,5 @@
 import React from 'react';
-import { ChevronLeft, ChevronRight, Clock, UserPlus } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Clock, ShieldAlert, UserPlus } from 'lucide-react';
 import { CustomSelect } from '../../components/TaskDetailControls';
 import { UserAvatar } from '../../components/UserAvatar';
 import type { ProjectStage, Task, TaskPriority } from '../../types';
@@ -22,20 +22,28 @@ interface TaskCardProps {
   task: Task;
   stages: ProjectStage[];
   isDragging: boolean;
+  dropIndicator?: 'before' | 'after' | null;
   onDragStart: (e: React.DragEvent<HTMLDivElement>, task: Task) => void;
   onDragEnd: () => void;
+  onDragOverCard?: (e: React.DragEvent<HTMLDivElement>, task: Task) => void;
+  onDropOnCard?: (e: React.DragEvent<HTMLDivElement>, task: Task) => void;
   onOpen: (task: Task) => void;
   onStageChange: (taskId: string, stageId: string, version: number) => void;
+  onMoveWithinStage?: (task: Task, direction: -1 | 1) => void;
 }
 
 export const TaskCard: React.FC<TaskCardProps> = ({
   task,
   stages,
   isDragging,
+  dropIndicator = null,
   onDragStart,
   onDragEnd,
+  onDragOverCard,
+  onDropOnCard,
   onOpen,
   onStageChange,
+  onMoveWithinStage,
 }) => {
   const stageIndex = stages.findIndex((s) => s.id === task.stageId);
   const prevStage = stageIndex > 0 ? stages[stageIndex - 1] : null;
@@ -43,19 +51,58 @@ export const TaskCard: React.FC<TaskCardProps> = ({
   const isOverdue = Boolean(
     task.dueDate && !task.stageDone && new Date(task.dueDate).getTime() < Date.now()
   );
+  const openBlockers = task.blockedByCount ?? 0;
+
+  const handleCardKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.target !== e.currentTarget) return;
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      onOpen(task);
+      return;
+    }
+    if (e.shiftKey && e.key === 'ArrowLeft' && prevStage) {
+      e.preventDefault();
+      onStageChange(task.id, prevStage.id, task.version);
+      return;
+    }
+    if (e.shiftKey && e.key === 'ArrowRight' && nextStage) {
+      e.preventDefault();
+      onStageChange(task.id, nextStage.id, task.version);
+      return;
+    }
+    if (e.shiftKey && e.key === 'ArrowUp' && onMoveWithinStage) {
+      e.preventDefault();
+      onMoveWithinStage(task, -1);
+      return;
+    }
+    if (e.shiftKey && e.key === 'ArrowDown' && onMoveWithinStage) {
+      e.preventDefault();
+      onMoveWithinStage(task, 1);
+    }
+  };
 
   return (
-    <div
-      draggable
-      onDragStart={(e) => onDragStart(e, task)}
-      onDragEnd={onDragEnd}
-      onClick={() => onOpen(task)}
-      className={`rounded-xl bg-white p-3 shadow-xs border transition-all select-none ${
-        isDragging
-          ? 'opacity-50 scale-[0.98] border-indigo-400 shadow-md cursor-grabbing'
-          : 'cursor-grab border-slate-200/80 hover:border-indigo-400 hover:shadow-sm'
-      }`}
-    >
+    <div className="relative">
+      {dropIndicator === 'before' && (
+        <div className="h-1 rounded-full bg-indigo-500 mb-1.5 shadow-2xs pointer-events-none" />
+      )}
+      <div
+        role="button"
+        tabIndex={0}
+        aria-label={`${task.taskKey ? `${task.taskKey} ` : ''}${task.title}, stage ${task.status}, priority ${task.priority}${openBlockers > 0 ? `, blocked by ${openBlockers} task` : ''}. Press Enter to open or Shift with arrow keys to move.`}
+        draggable
+        onDragStart={(e) => onDragStart(e, task)}
+        onDragEnd={onDragEnd}
+        onDragOver={onDragOverCard ? (e) => onDragOverCard(e, task) : undefined}
+        onDrop={onDropOnCard ? (e) => onDropOnCard(e, task) : undefined}
+        onKeyDown={handleCardKeyDown}
+        onClick={() => onOpen(task)}
+        className={`rounded-xl bg-white p-3 shadow-xs border transition-all select-none focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-indigo-500 ${
+          isDragging
+            ? 'opacity-50 scale-[0.98] border-indigo-400 shadow-md cursor-grabbing'
+            : 'cursor-grab border-slate-200/80 hover:border-indigo-400 hover:shadow-sm'
+        }`}
+      >
       <div className="flex items-center justify-between gap-1.5">
         <div className="flex items-center gap-1.5 min-w-0">
           {task.taskKey && (
@@ -70,6 +117,15 @@ export const TaskCard: React.FC<TaskCardProps> = ({
           >
             {task.priority}
           </span>
+          {openBlockers > 0 && (
+            <span
+              title={`Blocked by ${openBlockers} open task${openBlockers > 1 ? 's' : ''}`}
+              className="inline-flex items-center gap-0.5 rounded-md bg-rose-50 px-1.5 py-0.5 text-[10px] font-bold text-rose-700 border border-rose-200 shrink-0"
+            >
+              <ShieldAlert className="h-2.5 w-2.5" />
+              <span>Blocked ({openBlockers})</span>
+            </span>
+          )}
         </div>
 
         {stages.length > 0 && (
@@ -162,6 +218,10 @@ export const TaskCard: React.FC<TaskCardProps> = ({
           </div>
         )}
       </div>
+      </div>
+      {dropIndicator === 'after' && (
+        <div className="h-1 rounded-full bg-indigo-500 mt-1.5 shadow-2xs pointer-events-none" />
+      )}
     </div>
   );
 };

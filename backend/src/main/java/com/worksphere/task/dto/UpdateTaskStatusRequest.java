@@ -7,6 +7,11 @@ public record UpdateTaskStatusRequest(
 
         String status,
 
-        Long version
+        Long version,
+
+        Integer targetPosition
 ) {
+    public UpdateTaskStatusRequest(UUID stageId, String status, Long version) {
+        this(stageId, status, version, null);
+    }
 }

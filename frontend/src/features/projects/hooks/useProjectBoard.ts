@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { labelApi, projectApi, stageApi, taskApi, workspaceApi } from '../../../api/endpoints';
+import { labelApi, projectApi, savedViewApi, stageApi, taskApi, workspaceApi } from '../../../api/endpoints';
 import { useConfirm } from '../../../components/ConfirmDialog';
 import type {
   ActivityLogItem,
@@ -8,6 +8,7 @@ import type {
   LabelItem,
   Project,
   ProjectStage,
+  SavedBoardView,
   Task,
   TaskPriority,
   WorkspaceMember,
@@ -22,6 +23,11 @@ export function useProjectBoard(projectId: string | undefined, taskId: string | 
   const [tasks, setTasks] = useState<Task[]>([]);
   const [members, setMembers] = useState<WorkspaceMember[]>([]);
   const [projectLabels, setProjectLabels] = useState<LabelItem[]>([]);
+  const [savedViews, setSavedViews] = useState<SavedBoardView[]>([]);
+  const [deletedTasks, setDeletedTasks] = useState<Task[]>([]);
+  const [loadingTrash, setLoadingTrash] = useState(false);
+  const [lastDeletedTask, setLastDeletedTask] = useState<{ id: string; title: string; taskKey?: string } | null>(null);
+  const undoTimerRef = useRef<number | null>(null);
   const [loading, setLoading] = useState(true);
 
   const [selectedTask, setSelectedTask] = useState<Task | null>(null);
@@ -52,16 +58,18 @@ export function useProjectBoard(projectId: string | undefined, taskId: string | 
           return allTasks;
         };
 
-        const [stageRes, allTasks, memRes, labelsRes] = await Promise.all([
+        const [stageRes, allTasks, memRes, labelsRes, viewsRes] = await Promise.all([
           stageApi.list(projectId),
           loadAllProjectTasks(),
           workspaceApi.listMembers(proj.workspaceId),
           labelApi.listForProject(projectId).catch(() => []),
+          savedViewApi.list(projectId).catch(() => []),
         ]);
         setStages(stageRes);
         setTasks(allTasks);
         setMembers(memRes.content);
         setProjectLabels(labelsRes);
+        setSavedViews(viewsRes);
 
         setSelectedTask((prevSelected) => {
           if (!prevSelected) return null;
@@ -240,13 +248,34 @@ export function useProjectBoard(projectId: string | undefined, taskId: string | 
     await loadData(true);
   };
 
-  const handleStageChange = async (targetTaskId: string, targetStageId: string, version: number) => {
+  useEffect(() => {
+    return () => {
+      if (undoTimerRef.current !== null) {
+        window.clearTimeout(undoTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleStageChange = async (
+    targetTaskId: string,
+    targetStageId: string,
+    version: number,
+    targetPosition?: number
+  ) => {
     const targetStage = stages.find((s) => s.id === targetStageId);
     if (!targetStage) return;
     setErrorBanner(null);
     setTasks((prev) =>
       prev.map((t) =>
-        t.id === targetTaskId ? { ...t, stageId: targetStage.id, status: targetStage.name } : t
+        t.id === targetTaskId
+          ? {
+              ...t,
+              stageId: targetStage.id,
+              status: targetStage.name,
+              stageDone: targetStage.done,
+              ...(targetPosition !== undefined ? { position: targetPosition } : {}),
+            }
+          : t
       )
     );
     try {
@@ -254,12 +283,32 @@ export function useProjectBoard(projectId: string | undefined, taskId: string | 
         stageId: targetStage.id,
         status: targetStage.name,
         version,
+        ...(targetPosition !== undefined ? { targetPosition } : {}),
       });
       setTasks((prev) => prev.map((t) => (t.id === targetTaskId ? updated : t)));
       syncSelectedTask(updated);
       await loadData(true);
     } catch (err: unknown) {
       setErrorBanner(err instanceof Error ? err.message : 'Failed to move task');
+      await loadData(true);
+    }
+  };
+
+  const handleReorderStageTasks = async (stageId: string, orderedTaskIds: string[]) => {
+    if (!projectId || orderedTaskIds.length === 0) return;
+    setErrorBanner(null);
+    const posById = new Map<string, number>();
+    orderedTaskIds.forEach((tid, index) => posById.set(tid, index));
+    setTasks((prev) =>
+      prev.map((t) =>
+        t.stageId === stageId && posById.has(t.id) ? { ...t, position: posById.get(t.id)! } : t
+      )
+    );
+    try {
+      await taskApi.reorder(projectId, stageId, orderedTaskIds);
+      await loadData(true);
+    } catch (err: unknown) {
+      setErrorBanner(err instanceof Error ? err.message : 'Failed to reorder tasks');
       await loadData(true);
     }
   };
@@ -306,15 +355,88 @@ export function useProjectBoard(projectId: string | undefined, taskId: string | 
   };
 
   const handleDeleteTask = async (targetTaskId: string) => {
+    const victim = tasks.find((t) => t.id === targetTaskId) || selectedTask;
     const ok = await confirm({
-      title: 'Delete Task',
-      message: 'Are you sure you want to delete this task? All comments and details will be removed.',
-      confirmLabel: 'Delete Task',
+      title: 'Move Task to Trash',
+      message:
+        'This task will be moved to the project Trash. You can undo right after deleting or restore it later from Trash.',
+      confirmLabel: 'Move to Trash',
     });
     if (!ok) return;
     await taskApi.delete(targetTaskId);
     closeTaskDetails();
+    if (undoTimerRef.current !== null) {
+      window.clearTimeout(undoTimerRef.current);
+    }
+    if (victim) {
+      setLastDeletedTask({ id: victim.id, title: victim.title, taskKey: victim.taskKey });
+      undoTimerRef.current = window.setTimeout(() => {
+        setLastDeletedTask(null);
+        undoTimerRef.current = null;
+      }, 8000);
+    }
     await loadData(true);
+  };
+
+  const dismissUndoDelete = () => {
+    if (undoTimerRef.current !== null) {
+      window.clearTimeout(undoTimerRef.current);
+      undoTimerRef.current = null;
+    }
+    setLastDeletedTask(null);
+  };
+
+  const handleUndoDelete = async () => {
+    if (!lastDeletedTask) return;
+    const restoreId = lastDeletedTask.id;
+    dismissUndoDelete();
+    try {
+      await taskApi.restore(restoreId);
+      await loadData(true);
+    } catch (err: unknown) {
+      setErrorBanner(err instanceof Error ? err.message : 'Failed to restore task');
+    }
+  };
+
+  const loadTrash = useCallback(async () => {
+    if (!projectId) return;
+    try {
+      setLoadingTrash(true);
+      const list = await taskApi.listTrash(projectId);
+      setDeletedTasks(list);
+    } catch {
+      setDeletedTasks([]);
+    } finally {
+      setLoadingTrash(false);
+    }
+  }, [projectId]);
+
+  const handleRestoreTask = async (targetTaskId: string) => {
+    await taskApi.restore(targetTaskId);
+    setDeletedTasks((prev) => prev.filter((t) => t.id !== targetTaskId));
+    await loadData(true);
+  };
+
+  const handlePermanentDeleteTask = async (targetTaskId: string) => {
+    const ok = await confirm({
+      title: 'Permanently Delete Task',
+      message: 'This cannot be undone. All comments, subtasks, and attachments on this task will be erased.',
+      confirmLabel: 'Delete Forever',
+    });
+    if (!ok) return;
+    await taskApi.permanentDelete(targetTaskId);
+    setDeletedTasks((prev) => prev.filter((t) => t.id !== targetTaskId));
+  };
+
+  const handleCreateSavedView = async (name: string, filtersJson: string) => {
+    if (!projectId) return;
+    const created = await savedViewApi.create(projectId, { name, filtersJson });
+    setSavedViews((prev) => [...prev, created]);
+  };
+
+  const handleDeleteSavedView = async (viewId: string) => {
+    await savedViewApi.delete(viewId);
+    setSavedViews((prev) => prev.filter((v) => v.id !== viewId));
   };
 
   const handleToggleWatch = async () => {
@@ -387,6 +509,10 @@ export function useProjectBoard(projectId: string | undefined, taskId: string | 
     tasks,
     members,
     projectLabels,
+    savedViews,
+    deletedTasks,
+    loadingTrash,
+    lastDeletedTask,
     loading,
     selectedTask,
     comments,
@@ -403,9 +529,17 @@ export function useProjectBoard(projectId: string | undefined, taskId: string | 
     handleDeleteStage,
     handleCreateTask,
     handleStageChange,
+    handleReorderStageTasks,
     handleAssigneeChange,
     handleUpdateTaskFields,
     handleDeleteTask,
+    dismissUndoDelete,
+    handleUndoDelete,
+    loadTrash,
+    handleRestoreTask,
+    handlePermanentDeleteTask,
+    handleCreateSavedView,
+    handleDeleteSavedView,
     handleToggleWatch,
     handleCloneTask,
     loadTaskActivities,

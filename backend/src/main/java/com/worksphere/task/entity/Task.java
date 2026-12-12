@@ -93,6 +93,17 @@ public class Task {
     @Builder.Default
     private boolean dueReminderSent = false;
 
+    @Column(nullable = false)
+    @Builder.Default
+    private int position = 0;
+
+    @Column(nullable = false)
+    @Builder.Default
+    private boolean deleted = false;
+
+    @Column(name = "deleted_at")
+    private Instant deletedAt;
+
     @Version
     @Column(nullable = false)
     @Builder.Default

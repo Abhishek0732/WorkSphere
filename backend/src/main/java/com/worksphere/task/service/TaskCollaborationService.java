@@ -15,6 +15,8 @@ import com.worksphere.task.dto.CreateLabelRequest;
 import com.worksphere.task.dto.CreateSubtaskRequest;
 import com.worksphere.task.dto.LabelDto;
 import com.worksphere.task.dto.SubtaskDto;
+import com.worksphere.task.dto.TaskDependenciesResponse;
+import com.worksphere.task.dto.TaskDependencyDto;
 import com.worksphere.task.dto.TaskResponse;
 import com.worksphere.task.dto.UpdateSubtaskRequest;
 import com.worksphere.task.dto.UpdateTaskLabelsRequest;
@@ -22,11 +24,13 @@ import com.worksphere.task.dto.UploadAttachmentRequest;
 import com.worksphere.task.entity.ProjectLabel;
 import com.worksphere.task.entity.Task;
 import com.worksphere.task.entity.TaskAttachment;
+import com.worksphere.task.entity.TaskDependency;
 import com.worksphere.task.entity.TaskLabel;
 import com.worksphere.task.entity.TaskSubtask;
 import com.worksphere.task.entity.TaskWatcher;
 import com.worksphere.task.repository.ProjectLabelRepository;
 import com.worksphere.task.repository.TaskAttachmentRepository;
+import com.worksphere.task.repository.TaskDependencyRepository;
 import com.worksphere.task.repository.TaskLabelRepository;
 import com.worksphere.task.repository.TaskRepository;
 import com.worksphere.task.repository.TaskSubtaskRepository;
@@ -36,15 +40,18 @@ import com.worksphere.user.enums.Role;
 import com.worksphere.user.repository.UserRepository;
 import com.worksphere.workspace.entity.WorkspaceMember;
 import com.worksphere.workspace.service.WorkspaceAccessService;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Comparator;
+import java.util.Deque;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -70,6 +77,9 @@ public class TaskCollaborationService {
     private final WorkspaceAccessService workspaceAccessService;
     private final ActivityLogService activityLogService;
     private final RealtimeEventService realtimeEventService;
+
+    @Autowired(required = false)
+    private TaskDependencyRepository dependencyRepository;
 
     // ---- Subtasks ----
 
@@ -305,6 +315,10 @@ public class TaskCollaborationService {
             copyTitle = copyTitle.substring(0, 200);
         }
 
+        int nextPos = source.getStage() != null
+                ? taskRepository.findMaxPositionByStageId(source.getStage().getId()) + 1
+                : 0;
+
         Task cloned = Task.builder()
                 .project(project)
                 .stage(source.getStage())
@@ -317,6 +331,8 @@ public class TaskCollaborationService {
                 .priority(source.getPriority())
                 .dueDate(source.getDueDate())
                 .dueReminderSent(false)
+                .position(nextPos)
+                .deleted(false)
                 .version(0L)
                 .build();
 
@@ -344,6 +360,97 @@ public class TaskCollaborationService {
                 "CLONED_TASK", "TASK", saved.getId(), "Duplicated from " + source.getTitle());
         broadcast(saved, "TASK_CREATED");
         return taskService.enrichSingle(saved, currentUserId);
+    }
+
+    // ---- Task Dependencies ----
+
+    @Transactional(readOnly = true)
+    public TaskDependenciesResponse listDependencies(UUID taskId, UUID currentUserId) {
+        requireAccessibleTask(taskId, currentUserId);
+        if (dependencyRepository == null) {
+            return new TaskDependenciesResponse(List.of(), List.of());
+        }
+        List<TaskDependencyDto> blockedBy = dependencyRepository.findBlockedByWithTarget(taskId)
+                .stream()
+                .map(d -> toDependencyDto(d.getDependsOnTask()))
+                .toList();
+        List<TaskDependencyDto> blocking = dependencyRepository.findBlockingWithSource(taskId)
+                .stream()
+                .map(d -> toDependencyDto(d.getTask()))
+                .toList();
+        return new TaskDependenciesResponse(blockedBy, blocking);
+    }
+
+    @Transactional
+    public TaskDependenciesResponse addDependency(UUID taskId, UUID dependsOnTaskId, UUID currentUserId) {
+        Task task = requireAccessibleTask(taskId, currentUserId);
+        if (taskId.equals(dependsOnTaskId)) {
+            throw new BadRequestException("A task cannot depend on itself");
+        }
+        Task blocker = requireAccessibleTask(dependsOnTaskId, currentUserId);
+        if (!task.getProject().getId().equals(blocker.getProject().getId())) {
+            throw new BadRequestException("Task dependencies must belong to the same project");
+        }
+        if (dependencyRepository.existsByTaskIdAndDependsOnTaskId(taskId, dependsOnTaskId)) {
+            return listDependencies(taskId, currentUserId);
+        }
+        if (createsCircularDependency(taskId, dependsOnTaskId)) {
+            throw new BadRequestException("Adding this dependency would create a circular dependency");
+        }
+
+        dependencyRepository.saveAndFlush(TaskDependency.builder()
+                .task(task)
+                .dependsOnTask(blocker)
+                .build());
+
+        String blockerLabel = blocker.getTaskKey() != null ? blocker.getTaskKey() : blocker.getTitle();
+        activityLogService.recordByActorId(task.getProject().getWorkspace(), currentUserId,
+                "ADDED_DEPENDENCY", "TASK", taskId, "Marked blocked by " + blockerLabel);
+        broadcast(task, "DEPENDENCY_UPDATED");
+        return listDependencies(taskId, currentUserId);
+    }
+
+    @Transactional
+    public TaskDependenciesResponse removeDependency(UUID taskId, UUID dependsOnTaskId, UUID currentUserId) {
+        Task task = requireAccessibleTask(taskId, currentUserId);
+        if (dependencyRepository != null) {
+            dependencyRepository.deleteByTaskIdAndDependsOnTaskId(taskId, dependsOnTaskId);
+        }
+        broadcast(task, "DEPENDENCY_UPDATED");
+        return listDependencies(taskId, currentUserId);
+    }
+
+    private boolean createsCircularDependency(UUID taskId, UUID blockerId) {
+        Set<UUID> visited = new HashSet<>();
+        Deque<UUID> stack = new ArrayDeque<>();
+        stack.push(blockerId);
+        while (!stack.isEmpty()) {
+            UUID current = stack.pop();
+            if (current.equals(taskId)) {
+                return true;
+            }
+            if (!visited.add(current)) {
+                continue;
+            }
+            for (UUID next : dependencyRepository.findDependencyTargetIds(current)) {
+                stack.push(next);
+            }
+        }
+        return false;
+    }
+
+    private TaskDependencyDto toDependencyDto(Task target) {
+        boolean done = (target.getStage() != null && target.getStage().isDone())
+                || "DONE".equalsIgnoreCase(target.getStatus())
+                || "CANCELLED".equalsIgnoreCase(target.getStatus());
+        return new TaskDependencyDto(
+                target.getId(),
+                target.getTaskKey(),
+                target.getTitle(),
+                target.getStage() != null ? target.getStage().getName() : target.getStatus(),
+                done,
+                target.getPriority()
+        );
     }
 
     private Task requireAccessibleTask(UUID taskId, UUID currentUserId) {

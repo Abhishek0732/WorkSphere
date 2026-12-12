@@ -11,7 +11,7 @@ import org.springframework.stereotype.Component;
 public class TaskMapper {
 
     public TaskResponse toResponse(Task task) {
-        return toResponse(task, 0L, 0L, 0L, 0L, false, List.of());
+        return toResponse(task, 0L, 0L, 0L, 0L, false, 0L, 0L, List.of());
     }
 
     public TaskResponse toResponse(Task task,
@@ -20,6 +20,8 @@ public class TaskMapper {
                                    long attachmentCount,
                                    long watcherCount,
                                    boolean watching,
+                                   long blockedByCount,
+                                   long blockingCount,
                                    List<LabelDto> labels) {
         UUID stageId = task.getStage() != null ? task.getStage().getId() : null;
         boolean stageDone = task.getStage() != null && task.getStage().isDone();
@@ -32,6 +34,7 @@ public class TaskMapper {
                 task.getTaskKey(),
                 stageId,
                 stageDone,
+                task.getPosition(),
                 task.getTitle(),
                 task.getDescription(),
                 statusLabel,
@@ -50,7 +53,11 @@ public class TaskMapper {
                 attachmentCount,
                 watcherCount,
                 watching,
+                blockedByCount,
+                blockingCount,
                 labels != null ? labels : List.of(),
+                task.isDeleted(),
+                task.getDeletedAt(),
                 task.getCreatedAt(),
                 task.getUpdatedAt()
         );

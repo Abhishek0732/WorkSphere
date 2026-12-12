@@ -6,17 +6,20 @@ import com.worksphere.common.dto.PagedResponse;
 import com.worksphere.security.SecurityUtils;
 import com.worksphere.task.dto.AssignTaskRequest;
 import com.worksphere.task.dto.CreateTaskRequest;
+import com.worksphere.task.dto.ReorderTasksRequest;
 import com.worksphere.task.dto.TaskResponse;
 import com.worksphere.task.dto.UpdateTaskRequest;
 import com.worksphere.task.dto.UpdateTaskStatusRequest;
 import com.worksphere.task.enums.TaskPriority;
 import com.worksphere.task.service.TaskService;
 import jakarta.validation.Valid;
+import java.util.List;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.web.PageableDefault;
+import org.springframework.data.web.SortDefault;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -52,10 +55,29 @@ public class TaskController {
             @PathVariable("id") UUID projectId,
             @RequestParam(name = "status", required = false) String status,
             @RequestParam(name = "priority", required = false) TaskPriority priority,
-            @PageableDefault(size = 100, sort = "createdAt", direction = Sort.Direction.DESC) Pageable pageable) {
+            @PageableDefault(size = 100)
+            @SortDefault.SortDefaults({
+                    @SortDefault(sort = "position", direction = Sort.Direction.ASC),
+                    @SortDefault(sort = "createdAt", direction = Sort.Direction.ASC)
+            }) Pageable pageable) {
         UUID currentUserId = SecurityUtils.getCurrentUserId();
         PagedResponse<TaskResponse> response = taskService.listProjectTasks(projectId, status, priority, currentUserId, pageable);
         return ResponseEntity.ok(ApiResponse.ok(response));
+    }
+
+    @PutMapping("/projects/{id}/tasks/reorder")
+    public ResponseEntity<ApiResponse<Void>> reorderTasks(
+            @PathVariable("id") UUID projectId,
+            @Valid @RequestBody ReorderTasksRequest request) {
+        UUID currentUserId = SecurityUtils.getCurrentUserId();
+        taskService.reorderTasks(projectId, request, currentUserId);
+        return ResponseEntity.ok(ApiResponse.ok("Tasks reordered"));
+    }
+
+    @GetMapping("/projects/{id}/tasks/trash")
+    public ResponseEntity<ApiResponse<List<TaskResponse>>> listDeletedTasks(@PathVariable("id") UUID projectId) {
+        UUID currentUserId = SecurityUtils.getCurrentUserId();
+        return ResponseEntity.ok(ApiResponse.ok(taskService.listDeletedTasks(projectId, currentUserId)));
     }
 
     @GetMapping("/tasks/{id}")
@@ -96,7 +118,20 @@ public class TaskController {
     public ResponseEntity<ApiResponse<Void>> deleteTask(@PathVariable("id") UUID id) {
         UUID currentUserId = SecurityUtils.getCurrentUserId();
         taskService.deleteTask(id, currentUserId);
-        return ResponseEntity.ok(ApiResponse.ok("Task deleted successfully"));
+        return ResponseEntity.ok(ApiResponse.ok("Task moved to trash"));
+    }
+
+    @PostMapping("/tasks/{id}/restore")
+    public ResponseEntity<ApiResponse<TaskResponse>> restoreTask(@PathVariable("id") UUID id) {
+        UUID currentUserId = SecurityUtils.getCurrentUserId();
+        return ResponseEntity.ok(ApiResponse.ok("Task restored", taskService.restoreTask(id, currentUserId)));
+    }
+
+    @DeleteMapping("/tasks/{id}/permanent")
+    public ResponseEntity<ApiResponse<Void>> permanentlyDeleteTask(@PathVariable("id") UUID id) {
+        UUID currentUserId = SecurityUtils.getCurrentUserId();
+        taskService.permanentlyDeleteTask(id, currentUserId);
+        return ResponseEntity.ok(ApiResponse.ok("Task permanently deleted"));
     }
 
     @GetMapping("/tasks/{id}/activities")

@@ -38,12 +38,14 @@ interface TaskDetailModalProps {
   stages: ProjectStage[];
   members: WorkspaceMember[];
   projectLabels: LabelItem[];
+  projectTasks?: Task[];
   comments: Comment[];
   taskActivities: ActivityLogItem[];
   loadingActivities: boolean;
   currentUser: User | null;
   errorBanner: string | null;
   onClose: () => void;
+  onOpenTask?: (task: Task) => void;
   onLoadActivities: (taskId: string) => void;
   onRefreshBoard: () => Promise<void> | void;
   onToggleWatch: () => Promise<void>;
@@ -72,12 +74,14 @@ export const TaskDetailModal: React.FC<TaskDetailModalProps> = ({
   stages,
   members,
   projectLabels,
+  projectTasks = [],
   comments,
   taskActivities,
   loadingActivities,
   currentUser,
   errorBanner,
   onClose,
+  onOpenTask,
   onLoadActivities,
   onRefreshBoard,
   onToggleWatch,
@@ -376,6 +380,8 @@ export const TaskDetailModal: React.FC<TaskDetailModalProps> = ({
             <TaskExtrasPanel
               task={task}
               projectLabels={projectLabels}
+              projectTasks={projectTasks}
+              onOpenTask={onOpenTask}
               onProjectLabelsChanged={onRefreshBoard}
               onTaskMetaChanged={onRefreshBoard}
             />

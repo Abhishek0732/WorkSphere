@@ -12,6 +12,7 @@ public record TaskResponse(
         String taskKey,
         UUID stageId,
         boolean stageDone,
+        int position,
         String title,
         String description,
         String status,
@@ -30,7 +31,11 @@ public record TaskResponse(
         long attachmentCount,
         long watcherCount,
         boolean watching,
+        long blockedByCount,
+        long blockingCount,
         List<LabelDto> labels,
+        boolean deleted,
+        Instant deletedAt,
         Instant createdAt,
         Instant updatedAt
 ) {

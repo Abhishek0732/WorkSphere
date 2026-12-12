@@ -151,12 +151,35 @@ export interface ReactionSummary {
   reactedByMe: boolean;
 }
 
+export interface TaskDependencyItem {
+  taskId: string;
+  taskKey?: string;
+  title: string;
+  status: string;
+  done: boolean;
+  priority: TaskPriority;
+}
+
+export interface TaskDependencies {
+  blockedBy: TaskDependencyItem[];
+  blocking: TaskDependencyItem[];
+}
+
+export interface SavedBoardView {
+  id: string;
+  projectId: string;
+  name: string;
+  filtersJson: string;
+  createdAt: string;
+}
+
 export interface Task {
   id: string;
   projectId: string;
   projectName?: string;
   stageId?: string | null;
   stageDone?: boolean;
+  position?: number;
   taskKey?: string;
   title: string;
   description?: string;
@@ -172,9 +195,14 @@ export interface Task {
   createdByAvatarUrl?: string;
   subtaskCount?: number;
   completedSubtaskCount?: number;
-  labels?: LabelItem[];
+  attachmentCount?: number;
   watcherCount?: number;
   watching?: boolean;
+  blockedByCount?: number;
+  blockingCount?: number;
+  labels?: LabelItem[];
+  deleted?: boolean;
+  deletedAt?: string;
   version: number;
   createdAt: string;
   updatedAt?: string;

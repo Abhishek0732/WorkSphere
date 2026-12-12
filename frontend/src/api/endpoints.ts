@@ -23,9 +23,11 @@ import type {
   ProjectStatus,
   ReactionSummary,
   Role,
+  SavedBoardView,
   SessionInfo,
   SubtaskItem,
   Task,
+  TaskDependencies,
   TaskPriority,
   TaskStatus,
   User,
@@ -237,11 +239,29 @@ export const taskApi = {
     version?: number;
   }) => apiFetch<Task>(`/tasks/${id}`, { method: 'PUT', body: JSON.stringify(body) }),
 
-  updateStatus: (id: string, body: { stageId?: string; status?: TaskStatus; version?: number }) =>
+  updateStatus: (
+    id: string,
+    body: { stageId?: string; status?: TaskStatus; version?: number; targetPosition?: number }
+  ) =>
     apiFetch<Task>(`/tasks/${id}/status`, {
       method: 'PATCH',
       body: JSON.stringify(body),
     }),
+
+  reorder: (projectId: string, stageId: string, taskIds: string[]) =>
+    apiFetch<void>(`/projects/${projectId}/tasks/reorder`, {
+      method: 'PUT',
+      body: JSON.stringify({ stageId, taskIds }),
+    }),
+
+  listTrash: (projectId: string) =>
+    apiFetch<Task[]>(`/projects/${projectId}/tasks/trash`),
+
+  restore: (id: string) =>
+    apiFetch<Task>(`/tasks/${id}/restore`, { method: 'POST' }),
+
+  permanentDelete: (id: string) =>
+    apiFetch<void>(`/tasks/${id}/permanent`, { method: 'DELETE' }),
 
   assign: (id: string, assigneeId: string | null, version?: number) =>
     apiFetch<Task>(`/tasks/${id}/assignee`, {
@@ -303,6 +323,33 @@ export const taskApi = {
 
   clone: (taskId: string) =>
     apiFetch<Task>(`/tasks/${taskId}/clone`, { method: 'POST' }),
+};
+
+export const dependencyApi = {
+  list: (taskId: string) => apiFetch<TaskDependencies>(`/tasks/${taskId}/dependencies`),
+
+  add: (taskId: string, dependsOnTaskId: string) =>
+    apiFetch<TaskDependencies>(`/tasks/${taskId}/dependencies`, {
+      method: 'POST',
+      body: JSON.stringify({ dependsOnTaskId }),
+    }),
+
+  remove: (taskId: string, dependsOnTaskId: string) =>
+    apiFetch<TaskDependencies>(`/tasks/${taskId}/dependencies/${dependsOnTaskId}`, {
+      method: 'DELETE',
+    }),
+};
+
+export const savedViewApi = {
+  list: (projectId: string) => apiFetch<SavedBoardView[]>(`/projects/${projectId}/views`),
+
+  create: (projectId: string, body: { name: string; filtersJson: string }) =>
+    apiFetch<SavedBoardView>(`/projects/${projectId}/views`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+
+  delete: (viewId: string) => apiFetch<void>(`/views/${viewId}`, { method: 'DELETE' }),
 };
 
 export const subtaskApi = {

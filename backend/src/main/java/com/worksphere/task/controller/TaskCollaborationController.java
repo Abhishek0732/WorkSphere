@@ -2,11 +2,13 @@ package com.worksphere.task.controller;
 
 import com.worksphere.common.dto.ApiResponse;
 import com.worksphere.security.SecurityUtils;
+import com.worksphere.task.dto.AddDependencyRequest;
 import com.worksphere.task.dto.AttachmentDto;
 import com.worksphere.task.dto.CreateLabelRequest;
 import com.worksphere.task.dto.CreateSubtaskRequest;
 import com.worksphere.task.dto.LabelDto;
 import com.worksphere.task.dto.SubtaskDto;
+import com.worksphere.task.dto.TaskDependenciesResponse;
 import com.worksphere.task.dto.TaskResponse;
 import com.worksphere.task.dto.UpdateSubtaskRequest;
 import com.worksphere.task.dto.UpdateTaskLabelsRequest;
@@ -165,5 +167,32 @@ public class TaskCollaborationController {
         UUID userId = SecurityUtils.getCurrentUserId();
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(ApiResponse.ok("Task duplicated", collaborationService.cloneTask(taskId, userId)));
+    }
+
+    // ---- Dependencies ----
+
+    @GetMapping("/tasks/{id}/dependencies")
+    public ResponseEntity<ApiResponse<TaskDependenciesResponse>> listDependencies(@PathVariable("id") UUID taskId) {
+        UUID userId = SecurityUtils.getCurrentUserId();
+        return ResponseEntity.ok(ApiResponse.ok(collaborationService.listDependencies(taskId, userId)));
+    }
+
+    @PostMapping("/tasks/{id}/dependencies")
+    public ResponseEntity<ApiResponse<TaskDependenciesResponse>> addDependency(
+            @PathVariable("id") UUID taskId,
+            @Valid @RequestBody AddDependencyRequest request) {
+        UUID userId = SecurityUtils.getCurrentUserId();
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(ApiResponse.ok("Dependency added",
+                        collaborationService.addDependency(taskId, request.dependsOnTaskId(), userId)));
+    }
+
+    @DeleteMapping("/tasks/{id}/dependencies/{dependsOnTaskId}")
+    public ResponseEntity<ApiResponse<TaskDependenciesResponse>> removeDependency(
+            @PathVariable("id") UUID taskId,
+            @PathVariable("dependsOnTaskId") UUID dependsOnTaskId) {
+        UUID userId = SecurityUtils.getCurrentUserId();
+        return ResponseEntity.ok(ApiResponse.ok("Dependency removed",
+                collaborationService.removeDependency(taskId, dependsOnTaskId, userId)));
     }
 }

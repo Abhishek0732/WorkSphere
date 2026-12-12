@@ -23,7 +23,9 @@ Modern software teams often juggle disconnected tools for project tracking, task
 - **Shareable Invitations & Workspace Exit**: Copyable external invite links (`/invitations?token=...`), token-aware acceptance/decline UI, confirmation-guarded revocation, and self-service **Leave Workspace** support for non-owners.
 
 ### Project Views, Task Power Features & Concurrency
-- **Multi-View Delivery Workspace**: Switch seamlessly between **Kanban Board** (with drag-and-drop and mobile `←` / `→` stage buttons), **Sortable List View**, and **Monthly Calendar View**.
+- **Multi-View Delivery Workspace & Keyboard Speed**: Switch seamlessly between **Kanban Board** (with intra-stage vertical drag-and-drop ordering, mobile `←` / `→` stage buttons, and keyboard navigation: `Enter`/`Space` to open, `Shift+Arrows` to move across/within stages), **Sortable List View**, and **Monthly Calendar View**.
+- **URL-Synced & Saved Board Views**: Persist filter presets (`view`, search, priority, assignee, label, overdue, blocked, hide-done) in URL query params and per-user named saved views (`saved_board_views`).
+- **Task Dependencies & Soft-Delete Undo/Trash**: Cycle-checked `Blocked by` / `Blocking` dependency links (`task_dependencies`) with open blocker badges on cards, plus soft-delete with an 8-second **Undo** toast and project **Trash** restore modal.
 - **Custom Stages & Reordering**: User-defined project stages with position reordering and configurable `done` flags for analytics accuracy.
 - **Readable Project & Task Keys**: Automatic project key prefixes (`projects.project_key`) and sequential task keys (`[WEB-1]`, `[ALP-7]`, etc.).
 - **Subtasks, Labels, Attachments, Watchers & Cloning**:
@@ -64,7 +66,7 @@ Modern software teams often juggle disconnected tools for project tracking, task
 |---|---|
 | **Backend** | Java 21, Spring Boot 3.4.5, Spring Security, Spring Data JPA, Hibernate, Spring Scheduling |
 | **Real-Time & AI** | Google Gemini API (`gemini-2.5-flash`), Function Calling, Server-Sent Events (`SseEmitter`), Redis Pub/Sub (`worksphere:events`) |
-| **Database & Cache** | MySQL 8.x (InnoDB, UUID `CHAR(36)` Primary Keys), Flyway Migrations (`V1`–`V8`), Redis 7 (Rate Limiting & SSE Pub/Sub) |
+| **Database & Cache** | MySQL 8.x (InnoDB, UUID `CHAR(36)` Primary Keys), Flyway Migrations (`V1`–`V9`), Redis 7 (Rate Limiting & SSE Pub/Sub) |
 | **Security** | JWT (`jjwt` 0.12.6), Startup Secret Validator, BCrypt Hashing, CORS, Cookie-Only `HttpOnly` Refresh Tokens, Redis Rate Limiter |
 | **API Documentation** | OpenAPI 3.0, Swagger UI (`springdoc-openapi`) |
 | **Testing** | JUnit 5, Mockito, Spring Security Test, H2 In-Memory DB (`MODE=MySQL`) |
@@ -100,14 +102,14 @@ WorkSphere is structured as a **Modular Monolith** for clean domain boundaries, 
 │  Repositories (Spring Data JPA / Hibernate, ddl-auto: validate)      │
 └───────────────────────────────┬──────────────────────────────────────┘
                                 ▼
-                  [ MySQL 8 Relational Database ] (Flyway V1–V8)
+                  [ MySQL 8 Relational Database ] (Flyway V1–V9)
 ```
 
 ---
 
 ## 5. Relational Database Design (ER Overview)
 
-All entities use UUID (`CHAR(36)`) primary keys with foreign keys, cascade rules, and query indexes managed via Flyway (`V1`–`V8`):
+All entities use UUID (`CHAR(36)`) primary keys with foreign keys, cascade rules, and query indexes managed via Flyway (`V1`–`V9`):
 
 ```mermaid
 erDiagram
@@ -160,8 +162,8 @@ WorkSphere/
 │   │   └── ai/                # Gemini client, persistent AI conversations & proposal tools
 │   ├── src/main/resources/
 │   │   ├── application.yml
-│   │   └── db/migration/      # Flyway SQL migrations (V1 to V8)
-│   ├── src/test/java/         # JUnit 5 & Mockito unit + integration tests (64 tests)
+│   │   └── db/migration/      # Flyway SQL migrations (V1 to V9)
+│   ├── src/test/java/         # JUnit 5 & Mockito unit + integration tests (68 tests)
 │   ├── pom.xml
 │   └── Dockerfile
 │
@@ -233,7 +235,7 @@ cd backend
 # Optional: enable the WorkSphere AI Assistant via Gemini API
 export GEMINI_API_KEY="your-gemini-api-key"   # PowerShell: $env:GEMINI_API_KEY="your-gemini-api-key"
 
-# Run all backend unit & integration tests (64 tests on embedded H2 in MySQL mode)
+# Run all backend unit & integration tests (68 tests on embedded H2 in MySQL mode)
 ./mvnw test
 
 # Start the Spring Boot backend
@@ -287,4 +289,4 @@ docker compose down
 - **Cryptographically Hardened Auth & Sessions**: Strictly in-memory short-lived JWTs paired with cookie-only SHA-256 hashed refresh tokens, reuse detection, startup `JWT_SECRET` validation on non-`dev` profiles, Redis auth/AI rate limiting, and per-device session revocation.
 - **Horizontal-Ready Real-Time & Scalable Storage Trade-Offs**: Multi-node SSE fan-out via Redis Pub/Sub (`worksphere:events`); v1 media (attachments up to 2 MB, avatars, pasted screenshots) is intentionally stored in MySQL `MEDIUMTEXT` for self-contained deployment, with an S3/MinIO object-storage abstraction planned for high-volume scale.
 - **Code-Split Frontend & Confirmation-Gated AI**: Lazy-loaded React routes with modular board/workspace tabs and safe confirmation-gated Gemini AI proposal cards (`propose_create_task`, `propose_move_task_stage`).
-- **Schema Integrity & Future Verification Roadmap**: Flyway (`V1`–`V8`) with Hibernate `ddl-auto: validate` verified by 64 JUnit/Mockito/MockMvc tests on H2 `MODE=MySQL`; MySQL Testcontainers integration tests and Playwright E2E flows remain the next testing milestone.
+- **Schema Integrity & Future Verification Roadmap**: Flyway (`V1`–`V9`) with Hibernate `ddl-auto: validate` verified by 68 JUnit/Mockito/Spring integration tests on H2 `MODE=MySQL`; MySQL Testcontainers integration tests and Playwright E2E flows remain the next testing milestone.

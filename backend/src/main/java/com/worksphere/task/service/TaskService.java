@@ -19,6 +19,7 @@ import com.worksphere.stage.repository.ProjectStageRepository;
 import com.worksphere.task.dto.AssignTaskRequest;
 import com.worksphere.task.dto.CreateTaskRequest;
 import com.worksphere.task.dto.LabelDto;
+import com.worksphere.task.dto.ReorderTasksRequest;
 import com.worksphere.task.dto.TaskResponse;
 import com.worksphere.task.dto.UpdateTaskRequest;
 import com.worksphere.task.dto.UpdateTaskStatusRequest;
@@ -28,6 +29,7 @@ import com.worksphere.task.entity.TaskWatcher;
 import com.worksphere.task.enums.TaskPriority;
 import com.worksphere.task.mapper.TaskMapper;
 import com.worksphere.task.repository.TaskAttachmentRepository;
+import com.worksphere.task.repository.TaskDependencyRepository;
 import com.worksphere.task.repository.TaskLabelRepository;
 import com.worksphere.task.repository.TaskRepository;
 import com.worksphere.task.repository.TaskSubtaskRepository;
@@ -81,6 +83,8 @@ public class TaskService {
     @Autowired(required = false)
     private TaskWatcherRepository watcherRepository;
     @Autowired(required = false)
+    private TaskDependencyRepository dependencyRepository;
+    @Autowired(required = false)
     private ActivityLogService activityLogService;
     @Autowired(required = false)
     private RealtimeEventService realtimeEventService;
@@ -101,6 +105,7 @@ public class TaskService {
         }
 
         String taskKey = allocateTaskKey(project);
+        int nextPos = taskRepository.findMaxPositionByStageId(stage.getId()) + 1;
 
         Task task = Task.builder()
                 .project(project)
@@ -114,6 +119,8 @@ public class TaskService {
                 .priority(request.priority() != null ? request.priority() : TaskPriority.MEDIUM)
                 .dueDate(request.dueDate())
                 .dueReminderSent(false)
+                .position(nextPos)
+                .deleted(false)
                 .version(0L)
                 .build();
 
@@ -212,22 +219,28 @@ public class TaskService {
         String previousStatus = task.getStatus();
 
         UUID projectId = task.getProject().getId();
+        ProjectStage targetStage;
         if (request.stageId() != null) {
-            ProjectStage stage = requireStageInProject(projectId, request.stageId());
-            task.setStage(stage);
-            task.setStatus(stage.getName());
+            targetStage = requireStageInProject(projectId, request.stageId());
         } else if (request.status() != null && !request.status().isBlank()) {
-            ProjectStage stage = projectStageRepository.findByProjectIdAndNameIgnoreCase(projectId, request.status().trim())
+            targetStage = projectStageRepository.findByProjectIdAndNameIgnoreCase(projectId, request.status().trim())
                     .orElseThrow(() -> new BadRequestException("Target stage not found in this project"));
-            task.setStage(stage);
-            task.setStatus(stage.getName());
         } else {
             throw new BadRequestException("Target stageId or status is required");
         }
 
+        boolean stageChanged = !Objects.equals(previousStageId, targetStage.getId());
+        task.setStage(targetStage);
+        task.setStatus(targetStage.getName());
+
+        if (request.targetPosition() != null) {
+            repositionTaskInStage(projectId, targetStage.getId(), task, request.targetPosition());
+        } else if (stageChanged) {
+            task.setPosition(taskRepository.findMaxPositionByStageId(targetStage.getId()) + 1);
+        }
+
         Task saved = taskRepository.saveAndFlush(task);
-        if (!Objects.equals(previousStageId, saved.getStage() != null ? saved.getStage().getId() : null)
-                || !Objects.equals(previousStatus, saved.getStatus())) {
+        if (stageChanged || !Objects.equals(previousStatus, saved.getStatus())) {
             recordTaskActivity(saved, currentUserId, "MOVED_TASK",
                     "Moved stage from " + previousStatus + " to " + saved.getStatus());
         }
@@ -235,6 +248,45 @@ public class TaskService {
         broadcastBoardUpdate(saved.getProject().getWorkspace().getId(), projectId, saved.getId(), "TASK_MOVED");
 
         return enrichSingle(saved, currentUserId);
+    }
+
+    @Transactional
+    public void reorderTasks(UUID projectId, ReorderTasksRequest request, UUID currentUserId) {
+        Project project = projectService.requireActiveProject(projectId);
+        workspaceAccessService.requireMembership(project.getWorkspace().getId(), currentUserId);
+        requireStageInProject(projectId, request.stageId());
+
+        List<Task> stageTasks = taskRepository.findActiveByProjectIdAndStageIdOrdered(projectId, request.stageId());
+        Map<UUID, Task> byId = new HashMap<>();
+        for (Task t : stageTasks) {
+            byId.put(t.getId(), t);
+        }
+
+        List<Task> reordered = new ArrayList<>(stageTasks.size());
+        Set<UUID> placed = new HashSet<>();
+        for (UUID taskId : request.taskIds()) {
+            Task matched = byId.get(taskId);
+            if (matched == null) {
+                throw new BadRequestException("Task does not belong to target stage");
+            }
+            if (placed.add(taskId)) {
+                reordered.add(matched);
+            }
+        }
+        // Keep any hidden/filtered tasks in this stage in their relative order afterwards
+        for (Task remaining : stageTasks) {
+            if (placed.add(remaining.getId())) {
+                reordered.add(remaining);
+            }
+        }
+
+        for (int i = 0; i < reordered.size(); i++) {
+            reordered.get(i).setPosition(i);
+        }
+        taskRepository.saveAllAndFlush(reordered);
+        if (!reordered.isEmpty()) {
+            broadcastBoardUpdate(project.getWorkspace().getId(), projectId, reordered.get(0).getId(), "TASK_REORDERED");
+        }
     }
 
     @Transactional
@@ -278,21 +330,57 @@ public class TaskService {
         Task task = requireTaskWithDetails(taskId);
         UUID workspaceId = task.getProject().getWorkspace().getId();
         UUID projectId = task.getProject().getId();
-        WorkspaceMember wsMember = workspaceAccessService.requireMembership(workspaceId, currentUserId);
+        requireManagePermission(task, projectId, workspaceId, currentUserId, "delete");
 
-        boolean isCreator = task.getCreatedBy().getId().equals(currentUserId);
-        boolean isWsAdmin = wsMember.getRole() == Role.WORKSPACE_ADMIN;
-        boolean isProjManager = projectMemberRepository.findByProjectIdAndUserId(projectId, currentUserId)
-                .map(pm -> pm.getRole() == ProjectMemberRole.MANAGER)
-                .orElse(false);
+        task.setDeleted(true);
+        task.setDeletedAt(Instant.now());
+        taskRepository.saveAndFlush(task);
+        recordTaskActivity(task, currentUserId, "DELETED_TASK", "Moved task \"" + task.getTitle() + "\" to trash");
+        broadcastBoardUpdate(workspaceId, projectId, taskId, "TASK_DELETED");
+    }
 
-        if (!isCreator && !isWsAdmin && !isProjManager) {
-            throw new ForbiddenException("Only the task creator, project manager, or workspace admin can delete this task");
+    @Transactional(readOnly = true)
+    public List<TaskResponse> listDeletedTasks(UUID projectId, UUID currentUserId) {
+        Project project = projectService.requireActiveProject(projectId);
+        workspaceAccessService.requireMembership(project.getWorkspace().getId(), currentUserId);
+        return enrichList(taskRepository.findAllDeletedByProjectId(projectId), currentUserId);
+    }
+
+    @Transactional
+    public TaskResponse restoreTask(UUID taskId, UUID currentUserId) {
+        Task task = taskRepository.findByIdIncludingDeletedWithDetails(taskId)
+                .orElseThrow(() -> new ResourceNotFoundException("Task not found"));
+        UUID workspaceId = task.getProject().getWorkspace().getId();
+        UUID projectId = task.getProject().getId();
+        requireManagePermission(task, projectId, workspaceId, currentUserId, "restore");
+
+        if (!task.isDeleted()) {
+            return enrichSingle(task, currentUserId);
         }
 
-        recordTaskActivity(task, currentUserId, "DELETED_TASK", "Deleted task \"" + task.getTitle() + "\"");
+        ProjectStage stage = task.getStage();
+        if (stage == null || projectStageRepository.findByIdAndProjectId(stage.getId(), projectId).isEmpty()) {
+            stage = resolveStageForCreate(projectId, null);
+            task.setStage(stage);
+            task.setStatus(stage.getName());
+        }
+        task.setDeleted(false);
+        task.setDeletedAt(null);
+        task.setPosition(taskRepository.findMaxPositionByStageId(stage.getId()) + 1);
+        Task saved = taskRepository.saveAndFlush(task);
+        recordTaskActivity(saved, currentUserId, "RESTORED_TASK", "Restored task \"" + saved.getTitle() + "\" from trash");
+        broadcastBoardUpdate(workspaceId, projectId, taskId, "TASK_RESTORED");
+        return enrichSingle(saved, currentUserId);
+    }
+
+    @Transactional
+    public void permanentlyDeleteTask(UUID taskId, UUID currentUserId) {
+        Task task = taskRepository.findByIdIncludingDeletedWithDetails(taskId)
+                .orElseThrow(() -> new ResourceNotFoundException("Task not found"));
+        UUID workspaceId = task.getProject().getWorkspace().getId();
+        UUID projectId = task.getProject().getId();
+        requireManagePermission(task, projectId, workspaceId, currentUserId, "permanently delete");
         taskRepository.delete(task);
-        broadcastBoardUpdate(workspaceId, projectId, taskId, "TASK_DELETED");
     }
 
     @Transactional(readOnly = true)
@@ -396,6 +484,17 @@ public class TaskService {
             }
         }
 
+        Map<UUID, Long> blockedByCounts = new HashMap<>();
+        Map<UUID, Long> blockingCounts = new HashMap<>();
+        if (dependencyRepository != null) {
+            for (Object[] row : dependencyRepository.countOpenBlockersByTaskIds(taskIds)) {
+                blockedByCounts.put((UUID) row[0], ((Number) row[1]).longValue());
+            }
+            for (Object[] row : dependencyRepository.countBlockingByTaskIds(taskIds)) {
+                blockingCounts.put((UUID) row[0], ((Number) row[1]).longValue());
+            }
+        }
+
         List<TaskResponse> result = new ArrayList<>(tasks.size());
         for (Task task : tasks) {
             long[] st = subtaskStats.getOrDefault(task.getId(), new long[]{0L, 0L});
@@ -407,10 +506,41 @@ public class TaskService {
                     attachCounts.getOrDefault(task.getId(), 0L),
                     watchers.size(),
                     currentUserId != null && watchers.contains(currentUserId),
+                    blockedByCounts.getOrDefault(task.getId(), 0L),
+                    blockingCounts.getOrDefault(task.getId(), 0L),
                     labelsByTask.getOrDefault(task.getId(), List.of())
             ));
         }
         return result;
+    }
+
+    private void repositionTaskInStage(UUID projectId, UUID stageId, Task movingTask, int requestedPosition) {
+        List<Task> existing = new ArrayList<>(taskRepository.findActiveByProjectIdAndStageIdOrdered(projectId, stageId));
+        existing.removeIf(t -> t.getId().equals(movingTask.getId()));
+        int clampedIndex = Math.max(0, Math.min(requestedPosition, existing.size()));
+        existing.add(clampedIndex, movingTask);
+        for (int i = 0; i < existing.size(); i++) {
+            existing.get(i).setPosition(i);
+        }
+        taskRepository.saveAll(existing);
+    }
+
+    private void requireManagePermission(Task task,
+                                         UUID projectId,
+                                         UUID workspaceId,
+                                         UUID currentUserId,
+                                         String action) {
+        WorkspaceMember wsMember = workspaceAccessService.requireMembership(workspaceId, currentUserId);
+        boolean isCreator = task.getCreatedBy().getId().equals(currentUserId);
+        boolean isWsAdmin = wsMember.getRole() == Role.WORKSPACE_ADMIN;
+        boolean isProjManager = projectMemberRepository.findByProjectIdAndUserId(projectId, currentUserId)
+                .map(pm -> pm.getRole() == ProjectMemberRole.MANAGER)
+                .orElse(false);
+
+        if (!isCreator && !isWsAdmin && !isProjManager) {
+            throw new ForbiddenException(
+                    "Only the task creator, project manager, or workspace admin can " + action + " this task");
+        }
     }
 
     private ProjectStage resolveStageForCreate(UUID projectId, UUID stageId) {

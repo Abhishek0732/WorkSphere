@@ -1,8 +1,9 @@
-import React, { useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import React, { useEffect, useRef, useState } from 'react';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   AlertCircle,
   AlertTriangle,
+  Bookmark,
   Building2,
   Calendar as CalendarIcon,
   CheckCircle2,
@@ -11,7 +12,10 @@ import {
   List as ListIcon,
   Pencil,
   Plus,
+  RotateCcw,
   Search,
+  ShieldAlert,
+  Trash2,
   Users,
   X,
 } from 'lucide-react';
@@ -26,13 +30,26 @@ import { ProjectCalendarView, ProjectListView } from './ProjectViews';
 import { KanbanBoard } from './KanbanBoard';
 import { CreateTaskModal } from './CreateTaskModal';
 import { TaskDetailModal } from './TaskDetailModal';
+import { TaskTrashModal } from './TaskTrashModal';
 import { getPriorityBadge } from './TaskCard';
 import { useProjectBoard } from './hooks/useProjectBoard';
 import type { TaskPriority } from '../../types';
 
+interface SavedFilterPayload {
+  view?: 'board' | 'list' | 'calendar';
+  q?: string;
+  priority?: TaskPriority | '';
+  assignee?: string;
+  label?: string;
+  overdue?: boolean;
+  hideDone?: boolean;
+  blocked?: boolean;
+}
+
 export const ProjectDetailsPage: React.FC = () => {
   const { id, taskId } = useParams<{ id: string; taskId?: string }>();
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const { user: currentUser } = useAuth();
 
   const {
@@ -42,6 +59,10 @@ export const ProjectDetailsPage: React.FC = () => {
     tasks,
     members,
     projectLabels,
+    savedViews,
+    deletedTasks,
+    loadingTrash,
+    lastDeletedTask,
     loading,
     selectedTask,
     comments,
@@ -58,9 +79,17 @@ export const ProjectDetailsPage: React.FC = () => {
     handleDeleteStage,
     handleCreateTask,
     handleStageChange,
+    handleReorderStageTasks,
     handleAssigneeChange,
     handleUpdateTaskFields,
     handleDeleteTask,
+    dismissUndoDelete,
+    handleUndoDelete,
+    loadTrash,
+    handleRestoreTask,
+    handlePermanentDeleteTask,
+    handleCreateSavedView,
+    handleDeleteSavedView,
     handleToggleWatch,
     handleCloneTask,
     loadTaskActivities,
@@ -80,17 +109,100 @@ export const ProjectDetailsPage: React.FC = () => {
 
   const [isEditProjectModalOpen, setIsEditProjectModalOpen] = useState(false);
   const [isTeamModalOpen, setIsTeamModalOpen] = useState(false);
+  const [isTrashModalOpen, setIsTrashModalOpen] = useState(false);
   const [isAddingStage, setIsAddingStage] = useState(false);
   const [isTaskModalOpen, setIsTaskModalOpen] = useState(false);
   const [defaultTaskStageId, setDefaultTaskStageId] = useState('');
-  const [viewMode, setViewMode] = useState<'board' | 'list' | 'calendar'>('board');
 
-  const [boardSearch, setBoardSearch] = useState('');
-  const [boardPriority, setBoardPriority] = useState<TaskPriority | ''>('');
-  const [boardAssignee, setBoardAssignee] = useState('');
-  const [boardLabelId, setBoardLabelId] = useState('');
-  const [boardOverdueOnly, setBoardOverdueOnly] = useState(false);
-  const [boardHideDone, setBoardHideDone] = useState(false);
+  const [viewsOpen, setViewsOpen] = useState(false);
+  const [newViewName, setNewViewName] = useState('');
+  const [savingView, setSavingView] = useState(false);
+  const [viewError, setViewError] = useState<string | null>(null);
+  const viewsMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!viewsOpen) return;
+    const handleClickOutside = (e: MouseEvent) => {
+      if (viewsMenuRef.current && !viewsMenuRef.current.contains(e.target as Node)) {
+        setViewsOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, [viewsOpen]);
+
+  const rawView = searchParams.get('view');
+  const viewMode: 'board' | 'list' | 'calendar' =
+    rawView === 'list' || rawView === 'calendar' ? rawView : 'board';
+  const boardSearch = searchParams.get('q') || '';
+  const rawPriority = searchParams.get('priority');
+  const boardPriority: TaskPriority | '' =
+    rawPriority === 'URGENT' || rawPriority === 'HIGH' || rawPriority === 'MEDIUM' || rawPriority === 'LOW'
+      ? rawPriority
+      : '';
+  const boardAssignee = searchParams.get('assignee') || '';
+  const boardLabelId = searchParams.get('label') || '';
+  const boardOverdueOnly = searchParams.get('overdue') === '1';
+  const boardHideDone = searchParams.get('hideDone') === '1';
+  const boardBlockedOnly = searchParams.get('blocked') === '1';
+
+  const updateUrlFilter = (updates: Record<string, string | null>) => {
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        Object.entries(updates).forEach(([key, val]) => {
+          if (!val) next.delete(key);
+          else next.set(key, val);
+        });
+        return next;
+      },
+      { replace: true }
+    );
+  };
+
+  const applySavedView = (filtersJson: string) => {
+    try {
+      const parsed = JSON.parse(filtersJson) as SavedFilterPayload;
+      updateUrlFilter({
+        view: parsed.view && parsed.view !== 'board' ? parsed.view : null,
+        q: parsed.q || null,
+        priority: parsed.priority || null,
+        assignee: parsed.assignee || null,
+        label: parsed.label || null,
+        overdue: parsed.overdue ? '1' : null,
+        hideDone: parsed.hideDone ? '1' : null,
+        blocked: parsed.blocked ? '1' : null,
+      });
+      setViewsOpen(false);
+    } catch {
+      setViewError('Could not apply saved view.');
+    }
+  };
+
+  const handleSaveCurrentView = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newViewName.trim() || savingView) return;
+    setViewError(null);
+    setSavingView(true);
+    try {
+      const payload: SavedFilterPayload = {
+        view: viewMode,
+        ...(boardSearch ? { q: boardSearch } : {}),
+        ...(boardPriority ? { priority: boardPriority } : {}),
+        ...(boardAssignee ? { assignee: boardAssignee } : {}),
+        ...(boardLabelId ? { label: boardLabelId } : {}),
+        ...(boardOverdueOnly ? { overdue: true } : {}),
+        ...(boardHideDone ? { hideDone: true } : {}),
+        ...(boardBlockedOnly ? { blocked: true } : {}),
+      };
+      await handleCreateSavedView(newViewName.trim(), JSON.stringify(payload));
+      setNewViewName('');
+    } catch (err: unknown) {
+      setViewError(err instanceof Error ? err.message : 'Unable to save view');
+    } finally {
+      setSavingView(false);
+    }
+  };
 
   if (loading || !project) {
     return <ProjectBoardSkeleton />;
@@ -114,6 +226,7 @@ export const ProjectDetailsPage: React.FC = () => {
     if (boardAssignee && boardAssignee !== 'UNASSIGNED' && t.assigneeId !== boardAssignee) return false;
     if (boardLabelId && !(t.labels || []).some((l) => l.id === boardLabelId)) return false;
     if (boardHideDone && t.stageDone) return false;
+    if (boardBlockedOnly && (t.blockedByCount ?? 0) === 0) return false;
     if (boardOverdueOnly) {
       const overdue = Boolean(t.dueDate && !t.stageDone && new Date(t.dueDate).getTime() < Date.now());
       if (!overdue) return false;
@@ -126,7 +239,13 @@ export const ProjectDetailsPage: React.FC = () => {
   });
 
   const hasBoardFilters = Boolean(
-    boardSearch || boardPriority || boardAssignee || boardLabelId || boardOverdueOnly || boardHideDone
+    boardSearch ||
+      boardPriority ||
+      boardAssignee ||
+      boardLabelId ||
+      boardOverdueOnly ||
+      boardHideDone ||
+      boardBlockedOnly
   );
 
   return (
@@ -185,7 +304,7 @@ export const ProjectDetailsPage: React.FC = () => {
                 <button
                   key={mode}
                   type="button"
-                  onClick={() => setViewMode(mode)}
+                  onClick={() => updateUrlFilter({ view: mode === 'board' ? null : mode })}
                   className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-semibold transition-colors cursor-pointer ${
                     viewMode === mode
                       ? 'bg-white text-indigo-600 shadow-2xs'
@@ -197,6 +316,19 @@ export const ProjectDetailsPage: React.FC = () => {
                 </button>
               ))}
             </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                setIsTrashModalOpen(true);
+                loadTrash();
+              }}
+              className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors shadow-2xs cursor-pointer"
+              title="View deleted tasks & restore"
+            >
+              <Trash2 className="h-3.5 w-3.5 text-slate-500" />
+              <span className="hidden sm:inline">Trash</span>
+            </button>
 
             <button
               type="button"
@@ -234,14 +366,14 @@ export const ProjectDetailsPage: React.FC = () => {
               <input
                 type="text"
                 value={boardSearch}
-                onChange={(e) => setBoardSearch(e.target.value)}
+                onChange={(e) => updateUrlFilter({ q: e.target.value || null })}
                 placeholder="Search tasks on this board..."
                 className="w-full rounded-lg border border-slate-200 bg-slate-50/60 pl-8 pr-7 py-1.5 text-xs text-slate-900 focus:border-indigo-500 focus:bg-white focus:outline-hidden"
               />
               {boardSearch && (
                 <button
                   type="button"
-                  onClick={() => setBoardSearch('')}
+                  onClick={() => updateUrlFilter({ q: null })}
                   className="absolute right-2 top-2 text-slate-400 hover:text-slate-600 cursor-pointer"
                 >
                   <X className="h-3.5 w-3.5" />
@@ -252,7 +384,7 @@ export const ProjectDetailsPage: React.FC = () => {
             <div className="flex flex-wrap items-center gap-2">
               <CustomSelect<TaskPriority | ''>
                 value={boardPriority}
-                onChange={setBoardPriority}
+                onChange={(val) => updateUrlFilter({ priority: val || null })}
                 options={[
                   { value: '', label: 'All Priorities' },
                   { value: 'URGENT', label: 'Urgent', badgeClass: getPriorityBadge('URGENT') },
@@ -266,7 +398,7 @@ export const ProjectDetailsPage: React.FC = () => {
 
               <CustomSelect
                 value={boardAssignee}
-                onChange={setBoardAssignee}
+                onChange={(val) => updateUrlFilter({ assignee: val || null })}
                 options={[
                   { value: '', label: 'All Assignees' },
                   ...(currentUser
@@ -285,7 +417,7 @@ export const ProjectDetailsPage: React.FC = () => {
               {projectLabels.length > 0 && (
                 <CustomSelect
                   value={boardLabelId}
-                  onChange={setBoardLabelId}
+                  onChange={(val) => updateUrlFilter({ label: val || null })}
                   options={[
                     { value: '', label: 'All Labels' },
                     ...projectLabels.map((l) => ({ value: l.id, label: l.name })),
@@ -297,7 +429,7 @@ export const ProjectDetailsPage: React.FC = () => {
 
               <button
                 type="button"
-                onClick={() => setBoardOverdueOnly((prev) => !prev)}
+                onClick={() => updateUrlFilter({ overdue: boardOverdueOnly ? null : '1' })}
                 className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
                   boardOverdueOnly
                     ? 'border-rose-300 bg-rose-50 text-rose-700'
@@ -310,7 +442,7 @@ export const ProjectDetailsPage: React.FC = () => {
 
               <button
                 type="button"
-                onClick={() => setBoardHideDone((prev) => !prev)}
+                onClick={() => updateUrlFilter({ hideDone: boardHideDone ? null : '1' })}
                 className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
                   boardHideDone
                     ? 'border-emerald-300 bg-emerald-50 text-emerald-700'
@@ -321,17 +453,115 @@ export const ProjectDetailsPage: React.FC = () => {
                 <span>Hide Done</span>
               </button>
 
-              {hasBoardFilters && (
+              <button
+                type="button"
+                onClick={() => updateUrlFilter({ blocked: boardBlockedOnly ? null : '1' })}
+                className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                  boardBlockedOnly
+                    ? 'border-amber-300 bg-amber-50 text-amber-800'
+                    : 'border-slate-200 bg-slate-50/60 text-slate-600 hover:bg-slate-100'
+                }`}
+              >
+                <ShieldAlert className="h-3 w-3" />
+                <span>Blocked</span>
+              </button>
+
+              <div className="relative" ref={viewsMenuRef}>
                 <button
                   type="button"
                   onClick={() => {
-                    setBoardSearch('');
-                    setBoardPriority('');
-                    setBoardAssignee('');
-                    setBoardLabelId('');
-                    setBoardOverdueOnly(false);
-                    setBoardHideDone(false);
+                    setViewError(null);
+                    setViewsOpen((prev) => !prev);
                   }}
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50/60 px-2.5 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-100 cursor-pointer"
+                  title="Saved filter presets"
+                >
+                  <Bookmark className="h-3 w-3 text-indigo-600" />
+                  <span>Views{savedViews.length > 0 ? ` (${savedViews.length})` : ''}</span>
+                </button>
+
+                {viewsOpen && (
+                  <div className="absolute right-0 top-full z-30 mt-1.5 w-72 rounded-xl border border-slate-200 bg-white p-3 shadow-xl space-y-2.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                        Saved Board Views
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setViewsOpen(false)}
+                        className="rounded p-0.5 text-slate-400 hover:text-slate-600 cursor-pointer"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+
+                    {savedViews.length > 0 ? (
+                      <div className="max-h-40 overflow-y-auto app-scroll space-y-1">
+                        {savedViews.map((v) => (
+                          <div
+                            key={v.id}
+                            className="flex items-center justify-between gap-2 rounded-lg border border-slate-100 bg-slate-50/60 px-2.5 py-1.5"
+                          >
+                            <button
+                              type="button"
+                              onClick={() => applySavedView(v.filtersJson)}
+                              className="flex-1 text-left text-xs font-semibold text-slate-700 hover:text-indigo-600 truncate cursor-pointer"
+                            >
+                              {v.name}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteSavedView(v.id)}
+                              className="rounded p-1 text-slate-400 hover:text-rose-600 cursor-pointer shrink-0"
+                              title="Delete saved view"
+                            >
+                              <Trash2 className="h-3 w-3" />
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <p className="text-xs text-slate-400 italic">No saved views yet.</p>
+                    )}
+
+                    <form onSubmit={handleSaveCurrentView} className="border-t border-slate-100 pt-2 space-y-1.5">
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          type="text"
+                          value={newViewName}
+                          onChange={(e) => setNewViewName(e.target.value)}
+                          placeholder="Save current filters as..."
+                          maxLength={80}
+                          className="flex-1 min-w-0 rounded-lg border border-slate-200 px-2.5 py-1 text-xs focus:border-indigo-500 focus:outline-hidden"
+                        />
+                        <button
+                          type="submit"
+                          disabled={!newViewName.trim() || savingView}
+                          className="rounded-lg bg-indigo-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50 cursor-pointer shrink-0"
+                        >
+                          Save
+                        </button>
+                      </div>
+                      {viewError && <p className="text-[11px] font-medium text-rose-600">{viewError}</p>}
+                    </form>
+                  </div>
+                )}
+              </div>
+
+              {hasBoardFilters && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    updateUrlFilter({
+                      q: null,
+                      priority: null,
+                      assignee: null,
+                      label: null,
+                      overdue: null,
+                      hideDone: null,
+                      blocked: null,
+                    })
+                  }
                   className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer"
                 >
                   <X className="h-3.5 w-3.5" />
@@ -392,6 +622,7 @@ export const ProjectDetailsPage: React.FC = () => {
           onOpenCreateTask={openCreateTaskModal}
           onOpenTask={openTaskDetails}
           onStageChange={handleStageChange}
+          onReorderTasks={handleReorderStageTasks}
         />
       )}
 
@@ -418,12 +649,14 @@ export const ProjectDetailsPage: React.FC = () => {
         stages={stages}
         members={members}
         projectLabels={projectLabels}
+        projectTasks={tasks}
         comments={comments}
         taskActivities={taskActivities}
         loadingActivities={loadingActivities}
         currentUser={currentUser}
         errorBanner={errorBanner}
         onClose={closeTaskDetails}
+        onOpenTask={openTaskDetails}
         onLoadActivities={loadTaskActivities}
         onRefreshBoard={() => loadData(true)}
         onToggleWatch={handleToggleWatch}
@@ -453,6 +686,48 @@ export const ProjectDetailsPage: React.FC = () => {
         isOpen={isTeamModalOpen}
         onClose={() => setIsTeamModalOpen(false)}
       />
+
+      <TaskTrashModal
+        isOpen={isTrashModalOpen}
+        loading={loadingTrash}
+        deletedTasks={deletedTasks}
+        onClose={() => setIsTrashModalOpen(false)}
+        onRestore={handleRestoreTask}
+        onPermanentDelete={handlePermanentDeleteTask}
+      />
+
+      {lastDeletedTask && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 flex items-center gap-3 rounded-xl bg-slate-900 px-4 py-2.5 text-xs text-white shadow-xl border border-slate-700 max-w-[92vw]"
+        >
+          <span className="truncate">
+            Moved{' '}
+            <span className="font-semibold">
+              {lastDeletedTask.taskKey ? `[${lastDeletedTask.taskKey}] ` : ''}
+              {lastDeletedTask.title}
+            </span>{' '}
+            to Trash
+          </span>
+          <button
+            type="button"
+            onClick={handleUndoDelete}
+            className="inline-flex items-center gap-1 rounded-lg bg-indigo-500 px-2.5 py-1 text-xs font-semibold text-white hover:bg-indigo-400 cursor-pointer shrink-0"
+          >
+            <RotateCcw className="h-3 w-3" />
+            <span>Undo</span>
+          </button>
+          <button
+            type="button"
+            onClick={dismissUndoDelete}
+            className="rounded p-0.5 text-slate-400 hover:text-white cursor-pointer shrink-0"
+            aria-label="Dismiss undo notice"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
     </div>
   );
 };

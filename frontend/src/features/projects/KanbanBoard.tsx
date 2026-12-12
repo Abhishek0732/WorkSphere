@@ -25,7 +25,8 @@ interface KanbanBoardProps {
   onDeleteStage: (stage: ProjectStage) => Promise<void>;
   onOpenCreateTask: (stageId?: string) => void;
   onOpenTask: (task: Task) => void;
-  onStageChange: (taskId: string, stageId: string, version: number) => Promise<void>;
+  onStageChange: (taskId: string, stageId: string, version: number, targetPosition?: number) => Promise<void>;
+  onReorderTasks: (stageId: string, orderedTaskIds: string[]) => Promise<void>;
 }
 
 export const KanbanBoard: React.FC<KanbanBoardProps> = ({
@@ -42,6 +43,7 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
   onOpenCreateTask,
   onOpenTask,
   onStageChange,
+  onReorderTasks,
 }) => {
   const [newStageName, setNewStageName] = useState('');
   const [newStageDone, setNewStageDone] = useState(false);
@@ -53,6 +55,7 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
 
   const [draggedTaskId, setDraggedTaskId] = useState<string | null>(null);
   const [dragOverStageId, setDragOverStageId] = useState<string | null>(null);
+  const [dragOverTarget, setDragOverTarget] = useState<{ taskId: string; edge: 'before' | 'after' } | null>(null);
 
   const unassignedStageTasks = visibleTasks.filter(
     (t) => !t.stageId || !stages.some((s) => s.id === t.stageId)
@@ -92,6 +95,7 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
   const handleTaskDragEnd = () => {
     setDraggedTaskId(null);
     setDragOverStageId(null);
+    setDragOverTarget(null);
   };
 
   const handleColumnDragOver = (e: React.DragEvent<HTMLDivElement>, stageId: string) => {
@@ -105,7 +109,63 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
   const handleColumnDragLeave = (e: React.DragEvent<HTMLDivElement>, stageId: string) => {
     if (!e.currentTarget.contains(e.relatedTarget as Node)) {
       setDragOverStageId((prev) => (prev === stageId ? null : prev));
+      setDragOverTarget(null);
     }
+  };
+
+  const handleCardDragOver = (e: React.DragEvent<HTMLDivElement>, targetTask: Task) => {
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'move';
+    const currentId = draggedTaskId;
+    if (currentId === targetTask.id) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const edge: 'before' | 'after' = e.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
+    if (targetTask.stageId && dragOverStageId !== targetTask.stageId) {
+      setDragOverStageId(targetTask.stageId);
+    }
+    if (dragOverTarget?.taskId !== targetTask.id || dragOverTarget.edge !== edge) {
+      setDragOverTarget({ taskId: targetTask.id, edge });
+    }
+  };
+
+  const handleDropOnCard = async (
+    e: React.DragEvent<HTMLDivElement>,
+    targetTask: Task,
+    targetStage: ProjectStage,
+    columnTasks: Task[]
+  ) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const sourceId = e.dataTransfer.getData('text/plain') || draggedTaskId;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const insertAfter = e.clientY >= rect.top + rect.height / 2;
+    setDraggedTaskId(null);
+    setDragOverStageId(null);
+    setDragOverTarget(null);
+    if (!sourceId || sourceId === targetTask.id) return;
+    const draggedTask = tasks.find((t) => t.id === sourceId);
+    if (!draggedTask) return;
+
+    if (draggedTask.stageId === targetStage.id) {
+      const remaining = columnTasks.filter((t) => t.id !== draggedTask.id);
+      const targetIdx = remaining.findIndex((t) => t.id === targetTask.id);
+      if (targetIdx === -1) return;
+      const insertIdx = Math.max(0, Math.min(targetIdx + (insertAfter ? 1 : 0), remaining.length));
+      remaining.splice(insertIdx, 0, draggedTask);
+      await onReorderTasks(
+        targetStage.id,
+        remaining.map((t) => t.id)
+      );
+      return;
+    }
+
+    const fullStageTasks = tasks
+      .filter((t) => t.stageId === targetStage.id)
+      .sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
+    const fullTargetIdx = fullStageTasks.findIndex((t) => t.id === targetTask.id);
+    const targetPosition =
+      fullTargetIdx >= 0 ? fullTargetIdx + (insertAfter ? 1 : 0) : fullStageTasks.length;
+    await onStageChange(draggedTask.id, targetStage.id, draggedTask.version, targetPosition);
   };
 
   const handleColumnDrop = async (e: React.DragEvent<HTMLDivElement>, targetStage: ProjectStage) => {
@@ -113,10 +173,25 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
     const taskId = e.dataTransfer.getData('text/plain') || draggedTaskId;
     setDraggedTaskId(null);
     setDragOverStageId(null);
+    setDragOverTarget(null);
     if (!taskId) return;
     const task = tasks.find((t) => t.id === taskId);
     if (!task || task.stageId === targetStage.id) return;
     await onStageChange(task.id, targetStage.id, task.version);
+  };
+
+  const handleMoveWithinStage = async (task: Task, direction: -1 | 1, columnTasks: Task[]) => {
+    if (!task.stageId) return;
+    const index = columnTasks.findIndex((t) => t.id === task.id);
+    const targetIndex = index + direction;
+    if (index < 0 || targetIndex < 0 || targetIndex >= columnTasks.length) return;
+    const reordered = [...columnTasks];
+    const [moved] = reordered.splice(index, 1);
+    reordered.splice(targetIndex, 0, moved);
+    await onReorderTasks(
+      task.stageId,
+      reordered.map((t) => t.id)
+    );
   };
 
   if (stages.length === 0 && unassignedStageTasks.length === 0 && !hasBoardFilters) {
@@ -225,7 +300,9 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
       )}
 
       {stages.map((stage, idx) => {
-        const columnTasks = visibleTasks.filter((t) => t.stageId === stage.id);
+        const columnTasks = visibleTasks
+          .filter((t) => t.stageId === stage.id)
+          .sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
         const draggedTask = draggedTaskId ? tasks.find((t) => t.id === draggedTaskId) : undefined;
         const isDropTarget = Boolean(
           draggedTask && dragOverStageId === stage.id && draggedTask.stageId !== stage.id
@@ -365,10 +442,18 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
                     task={t}
                     stages={stages}
                     isDragging={draggedTaskId === t.id}
+                    dropIndicator={
+                      dragOverTarget?.taskId === t.id && draggedTaskId !== t.id
+                        ? dragOverTarget.edge
+                        : null
+                    }
                     onDragStart={handleTaskDragStart}
                     onDragEnd={handleTaskDragEnd}
+                    onDragOverCard={handleCardDragOver}
+                    onDropOnCard={(e, target) => handleDropOnCard(e, target, stage, columnTasks)}
                     onOpen={onOpenTask}
                     onStageChange={onStageChange}
+                    onMoveWithinStage={(item, dir) => handleMoveWithinStage(item, dir, columnTasks)}
                   />
                 ))
               )}
