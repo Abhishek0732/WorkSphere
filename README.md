@@ -35,14 +35,15 @@ Modern software teams often juggle disconnected tools for project tracking, task
 - **Lost-Update Prevention**: JPA `@Version` optimistic locking returning HTTP `409 Conflict` instead of overwriting concurrent edits.
 
 ### Real-Time Collaboration, Search & Rich Discussions
-- **Live SSE Hub (`/api/v1/events/stream`)**: Real-time Server-Sent Events pushing instant unread notification updates and live project board refreshes (`board_updated`) across connected teammates.
+- **Live SSE Hub (`/api/v1/events/stream`)**: Real-time Server-Sent Events pushing instant unread notification updates and live project board refreshes (`board_updated`) across connected teammates, backed by **Redis Pub/Sub (`worksphere:events`)** for multi-instance fan-out with automatic local fallback.
 - **Global Quick Search (`Ctrl+K` / `Cmd+K`)**: Instant tenant-scoped search across accessible workspaces, projects, and tasks (including task keys).
 - **Rich Markdown & Discussions**:
   - Markdown text editor and comment composer featuring `@mention` autocomplete, pasted/embedded screenshot compression, lightbox preview, and image downloads.
   - Threaded **Reply Quotes** (`parentCommentId`), **Emoji Reactions** (`👍`, `❤️`, `🎉`, `👀`), and inline comment editing/deletion.
 
 ### Security, Preferences, Reminders & Theme UX
-- **JWT + Refresh Token Rotation**: Short-lived JWT access tokens in client memory paired with SHA-256 hashed opaque refresh tokens in `HttpOnly`, `SameSite=Lax` cookies with reuse detection.
+- **JWT + Cookie-Only Refresh Rotation**: Short-lived JWT access tokens stored strictly in client JavaScript memory (restored on page reload via the `/auth/refresh` `HttpOnly`, `SameSite=Lax` cookie — no browser Web Storage token persistence) paired with SHA-256 hashed opaque refresh tokens and reuse detection.
+- **Production Secret Guard & Redis Rate Limiting**: Non-`dev` profiles fail fast on startup via `JwtSecretStartupValidator` if `JWT_SECRET` is missing or left at the dev default, `COOKIE_SECURE` toggles HTTPS-only cookies, and `RateLimitService` enforces sliding-window rate limits on `/auth/login`, `/auth/register`, `/auth/forgot-password`, and `/api/v1/ai/*` via Redis (with in-memory fallback when Redis is disabled).
 - **Forgot / Reset Password Flow**: Cryptographically random, 30-minute expiring reset tokens (`password_reset_tokens`) that invalidate prior active sessions upon reset.
 - **Active Session Management**: View active browser/device sessions (`GET /api/v1/auth/sessions`), identify the current session, revoke individual sessions, or sign out all other devices remotely.
 - **Notification Preferences & Due-Date Reminders**: Per-user mute controls (`user_preferences`) respected by `NotificationService`, paired with a scheduled 24-hour due-date reminder job (`DueDateReminderScheduler` with `@EnableScheduling`).
@@ -62,9 +63,9 @@ Modern software teams often juggle disconnected tools for project tracking, task
 | Layer | Technologies |
 |---|---|
 | **Backend** | Java 21, Spring Boot 3.4.5, Spring Security, Spring Data JPA, Hibernate, Spring Scheduling |
-| **Real-Time & AI** | Google Gemini API (`gemini-2.5-flash`), Function Calling, Server-Sent Events (`SseEmitter`) |
-| **Database** | MySQL 8.x (InnoDB, UUID `CHAR(36)` Primary Keys), Flyway Migrations (`V1`–`V8`) |
-| **Security** | JWT (`jjwt` 0.12.6), BCrypt Password Hashing, CORS, `HttpOnly` Refresh Cookies |
+| **Real-Time & AI** | Google Gemini API (`gemini-2.5-flash`), Function Calling, Server-Sent Events (`SseEmitter`), Redis Pub/Sub (`worksphere:events`) |
+| **Database & Cache** | MySQL 8.x (InnoDB, UUID `CHAR(36)` Primary Keys), Flyway Migrations (`V1`–`V8`), Redis 7 (Rate Limiting & SSE Pub/Sub) |
+| **Security** | JWT (`jjwt` 0.12.6), Startup Secret Validator, BCrypt Hashing, CORS, Cookie-Only `HttpOnly` Refresh Tokens, Redis Rate Limiter |
 | **API Documentation** | OpenAPI 3.0, Swagger UI (`springdoc-openapi`) |
 | **Testing** | JUnit 5, Mockito, Spring Security Test, H2 In-Memory DB (`MODE=MySQL`) |
 | **Frontend** | React 19, TypeScript, Vite, Tailwind CSS v4, React Router v7, Lucide Icons |
@@ -142,8 +143,8 @@ WorkSphere/
 ├── backend/
 │   ├── src/main/java/com/worksphere/
 │   │   ├── config/            # SecurityConfig, OpenApiConfig
-│   │   ├── common/            # ApiResponse, PagedResponse, GlobalExceptionHandler
-│   │   ├── security/          # JwtService, JwtAuthenticationFilter, UserPrincipal
+│   │   ├── common/            # ApiResponse, PagedResponse, RateLimitService, GlobalExceptionHandler
+│   │   ├── security/          # JwtService, JwtSecretStartupValidator, JwtAuthenticationFilter, UserPrincipal
 │   │   ├── auth/              # Login, Register, Refresh Rotation, Forgot/Reset Password, Sessions
 │   │   ├── user/              # User entity, UserPreferences & UserPreferencesController
 │   │   ├── workspace/         # Workspaces, Members, Leave Workspace, Invitations
@@ -154,13 +155,13 @@ WorkSphere/
 │   │   ├── notification/      # NotificationService, DueDateReminderScheduler
 │   │   ├── activity/          # Workspace & Task activity audit logs
 │   │   ├── search/            # Global tenant-scoped SearchController/Service
-│   │   ├── realtime/          # SSE RealtimeEventService & RealtimeController
+│   │   ├── realtime/          # SSE RealtimeEventService, RedisPubSubConfig & RealtimeController
 │   │   ├── analytics/         # Workspace & Project analytics (incl. workload)
 │   │   └── ai/                # Gemini client, persistent AI conversations & proposal tools
 │   ├── src/main/resources/
 │   │   ├── application.yml
 │   │   └── db/migration/      # Flyway SQL migrations (V1 to V8)
-│   ├── src/test/java/         # JUnit 5 & Mockito unit + integration tests (59 tests)
+│   ├── src/test/java/         # JUnit 5 & Mockito unit + integration tests (64 tests)
 │   ├── pom.xml
 │   └── Dockerfile
 │
@@ -173,14 +174,15 @@ WorkSphere/
 │   │   │   ├── ai/            # AiAssistantWidget (streaming, history drawer, confirm actions)
 │   │   │   ├── auth/          # Login, Register, ForgotPassword, ResetPassword, AuthThemeToggle
 │   │   │   ├── dashboard/     # Workspace & deliverables overview
-│   │   │   ├── workspace/     # WorkspacesPage, WorkspaceDetailsPage (Projects/Members/Activity/Invites), InvitationsPage
-│   │   │   ├── projects/      # ProjectsPage, ProjectDetailsPage, ProjectViews (List/Calendar), ProjectTeamModal, TaskExtrasPanel
+│   │   │   ├── workspace/     # WorkspacesPage, WorkspaceDetailsPage + modular Projects/Members/Activity/Invites/Analytics tabs, InvitationsPage
+│   │   │   ├── projects/      # ProjectsPage, ProjectDetailsPage, KanbanBoard, TaskCard, TaskDetailModal, ProjectViews, ProjectTeamModal
 │   │   │   ├── tasks/         # MyTasksPage (filters, sorting, task keys, subtasks/labels)
 │   │   │   ├── comments/      # RichCommentEditor (@mentions, paste images) & RichCommentContent
 │   │   │   ├── analytics/     # SVG Donut & Workload charts + CSV export
 │   │   │   ├── notifications/ # In-app notifications center
 │   │   │   └── profile/       # Avatar/password update, mute preferences & active sessions
-│   │   ├── routes/            # ProtectedRoute, AppRoutes
+│   │   ├── hooks/             # useProjectBoard and domain data/SSE hooks
+│   │   ├── routes/            # ProtectedRoute, AppRoutes (React.lazy + Suspense route splitting)
 │   │   ├── types/             # TypeScript API contracts
 │   │   ├── utils/             # Media download helpers
 │   │   ├── index.css          # Tailwind v4 setup, .app-scroll, comprehensive Dark Mode styles
@@ -192,8 +194,9 @@ WorkSphere/
 │
 ├── docs/
 │   └── api-documentation.md   # REST endpoint specifications
-├── .github/workflows/ci.yml   # GitHub Actions CI (backend Maven test + frontend build & lint)
-├── docker-compose.yml         # Full-stack container orchestration
+├── .github/workflows/ci.yml   # GitHub Actions CI (backend Maven test + frontend lint & build)
+├── .env.example               # Template environment variables for local / Docker setup
+├── docker-compose.yml         # Full-stack container orchestration (MySQL, Redis, Backend, Frontend)
 └── README.md
 ```
 
@@ -230,7 +233,7 @@ cd backend
 # Optional: enable the WorkSphere AI Assistant via Gemini API
 export GEMINI_API_KEY="your-gemini-api-key"   # PowerShell: $env:GEMINI_API_KEY="your-gemini-api-key"
 
-# Run all backend unit & integration tests (59 tests on embedded H2 in MySQL mode)
+# Run all backend unit & integration tests (64 tests on embedded H2 in MySQL mode)
 ./mvnw test
 
 # Start the Spring Boot backend
@@ -260,7 +263,7 @@ npm run lint
 
 ## 9. Docker Deployment
 
-To launch the full stack (MySQL, Redis, Spring Boot backend, and Nginx frontend) with containers (optionally set `GEMINI_API_KEY=...` in a root `.env` file first):
+To launch the full stack (MySQL, Redis, Spring Boot backend, and Nginx frontend) with containers, copy `.env.example` to `.env`, set required secrets (`JWT_SECRET` at least 32 chars, plus `DB_PASSWORD`, `COOKIE_SECURE=true` behind HTTPS, and optional `GEMINI_API_KEY`):
 
 ```bash
 docker compose up --build -d
@@ -281,6 +284,7 @@ docker compose down
 ## 10. Engineering & Architecture Highlights
 
 - **Modular Monolith with Strict Tenant Isolation**: Every workspace, project, stage, task, search, and AI query enforces `WorkspaceAccessService.requireMembership()` before reading or writing domain entities.
-- **Cryptographically Hardened Auth & Sessions**: In-memory short-lived JWTs paired with SHA-256 hashed refresh and password-reset tokens, reuse detection, and per-device session tracking/revocation.
-- **Confirmation-Gated AI Tool Execution**: Gemini never executes raw SQL or unverified mutations; write intentions (`propose_create_task`, `propose_move_task_stage`) generate structured confirmation cards executed only upon explicit user action.
-- **Schema Integrity Across Environments**: Flyway (`V1`–`V8`) combined with Hibernate `ddl-auto: validate` verified continuously against both MySQL 8 and H2 `MODE=MySQL`.
+- **Cryptographically Hardened Auth & Sessions**: Strictly in-memory short-lived JWTs paired with cookie-only SHA-256 hashed refresh tokens, reuse detection, startup `JWT_SECRET` validation on non-`dev` profiles, Redis auth/AI rate limiting, and per-device session revocation.
+- **Horizontal-Ready Real-Time & Scalable Storage Trade-Offs**: Multi-node SSE fan-out via Redis Pub/Sub (`worksphere:events`); v1 media (attachments up to 2 MB, avatars, pasted screenshots) is intentionally stored in MySQL `MEDIUMTEXT` for self-contained deployment, with an S3/MinIO object-storage abstraction planned for high-volume scale.
+- **Code-Split Frontend & Confirmation-Gated AI**: Lazy-loaded React routes with modular board/workspace tabs and safe confirmation-gated Gemini AI proposal cards (`propose_create_task`, `propose_move_task_stage`).
+- **Schema Integrity & Future Verification Roadmap**: Flyway (`V1`–`V8`) with Hibernate `ddl-auto: validate` verified by 64 JUnit/Mockito/MockMvc tests on H2 `MODE=MySQL`; MySQL Testcontainers integration tests and Playwright E2E flows remain the next testing milestone.

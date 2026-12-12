@@ -49,5 +49,8 @@ jobs:
       - name: Install Frontend Dependencies
         run: cd frontend && npm ci
 
+      - name: Lint Frontend Code
+        run: cd frontend && npm run lint
+
       - name: Build Frontend SPA
         run: cd frontend && npm run build

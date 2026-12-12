@@ -23,6 +23,11 @@ spring:
     enabled: true
     locations: classpath:db/migration
 
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+
 server:
   port: ${SERVER_PORT:8080}
 
@@ -38,6 +43,8 @@ app:
     secure: ${COOKIE_SECURE:false}
   auth:
     expose-dev-reset-token: ${DEV_EXPOSE_RESET_TOKEN:true}
+  redis:
+    enabled: ${REDIS_ENABLED:true}
   ai:
     enabled: ${AI_ENABLED:true}
     api-key: ${GEMINI_API_KEY:}

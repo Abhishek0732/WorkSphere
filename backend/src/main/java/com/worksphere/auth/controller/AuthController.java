@@ -5,24 +5,25 @@ import com.worksphere.auth.dto.AuthResult;
 import com.worksphere.auth.dto.ChangePasswordRequest;
 import com.worksphere.auth.dto.ForgotPasswordRequest;
 import com.worksphere.auth.dto.LoginRequest;
-import com.worksphere.auth.dto.RefreshTokenRequest;
 import com.worksphere.auth.dto.RegisterRequest;
 import com.worksphere.auth.dto.ResetPasswordRequest;
 import com.worksphere.auth.dto.SessionResponse;
 import com.worksphere.auth.dto.UpdateProfileRequest;
-import java.util.List;
-import java.util.Map;
-import java.util.UUID;
-import org.springframework.web.bind.annotation.DeleteMapping;
-import org.springframework.web.bind.annotation.PathVariable;
 import com.worksphere.auth.service.AuthService;
 import com.worksphere.common.dto.ApiResponse;
+import com.worksphere.common.service.RateLimitService;
 import com.worksphere.security.JwtService;
 import com.worksphere.security.SecurityUtils;
 import com.worksphere.user.dto.UserResponse;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import java.time.Duration;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.UUID;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
@@ -30,7 +31,9 @@ import org.springframework.http.ResponseCookie;
 import org.springframework.http.ResponseEntity;
 import org.springframework.util.StringUtils;
 import org.springframework.web.bind.annotation.CookieValue;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -48,11 +51,22 @@ public class AuthController {
     private final AuthService authService;
     private final JwtService jwtService;
 
+    @Autowired(required = false)
+    private RateLimitService rateLimitService;
+
     @Value("${app.cookie.secure:false}")
     private boolean cookieSecure;
 
     @PostMapping("/register")
-    public ResponseEntity<ApiResponse<AuthResponse>> register(@Valid @RequestBody RegisterRequest request) {
+    public ResponseEntity<ApiResponse<AuthResponse>> register(
+            @Valid @RequestBody RegisterRequest request,
+            HttpServletRequest httpRequest) {
+        enforceAuthRateLimit(
+                "auth:register:" + extractClientIp(httpRequest),
+                10,
+                Duration.ofMinutes(1),
+                "Too many registration attempts. Please try again shortly."
+        );
         AuthResult result = authService.register(request);
         ResponseCookie cookie = buildRefreshCookie(result.refreshToken(),
                 Duration.ofMillis(jwtService.getRefreshTokenExpirationMs()));
@@ -63,7 +77,23 @@ public class AuthController {
     }
 
     @PostMapping("/login")
-    public ResponseEntity<ApiResponse<AuthResponse>> login(@Valid @RequestBody LoginRequest request) {
+    public ResponseEntity<ApiResponse<AuthResponse>> login(
+            @Valid @RequestBody LoginRequest request,
+            HttpServletRequest httpRequest) {
+        String ip = extractClientIp(httpRequest);
+        String emailKey = request.email().trim().toLowerCase(Locale.ROOT);
+        enforceAuthRateLimit(
+                "auth:login:ip:" + ip,
+                15,
+                Duration.ofMinutes(1),
+                "Too many login attempts from this network. Please wait a minute."
+        );
+        enforceAuthRateLimit(
+                "auth:login:email:" + emailKey,
+                10,
+                Duration.ofMinutes(1),
+                "Too many login attempts for this account. Please wait a minute."
+        );
         AuthResult result = authService.login(request);
         ResponseCookie cookie = buildRefreshCookie(result.refreshToken(),
                 Duration.ofMillis(jwtService.getRefreshTokenExpirationMs()));
@@ -75,9 +105,8 @@ public class AuthController {
 
     @PostMapping("/refresh")
     public ResponseEntity<ApiResponse<AuthResponse>> refresh(
-            @CookieValue(name = REFRESH_COOKIE_NAME, required = false) String cookieToken,
-            @RequestBody(required = false) RefreshTokenRequest bodyRequest) {
-        String rawToken = resolveRefreshToken(cookieToken, bodyRequest);
+            @CookieValue(name = REFRESH_COOKIE_NAME, required = false) String cookieToken) {
+        String rawToken = resolveCookieRefreshToken(cookieToken);
         AuthResult result = authService.refresh(rawToken);
         ResponseCookie cookie = buildRefreshCookie(result.refreshToken(),
                 Duration.ofMillis(jwtService.getRefreshTokenExpirationMs()));
@@ -89,9 +118,8 @@ public class AuthController {
 
     @PostMapping("/logout")
     public ResponseEntity<ApiResponse<Void>> logout(
-            @CookieValue(name = REFRESH_COOKIE_NAME, required = false) String cookieToken,
-            @RequestBody(required = false) RefreshTokenRequest bodyRequest) {
-        String rawToken = resolveRefreshToken(cookieToken, bodyRequest);
+            @CookieValue(name = REFRESH_COOKIE_NAME, required = false) String cookieToken) {
+        String rawToken = resolveCookieRefreshToken(cookieToken);
         authService.logout(rawToken);
         ResponseCookie clearedCookie = buildRefreshCookie("", Duration.ZERO);
 
@@ -120,7 +148,22 @@ public class AuthController {
 
     @PostMapping("/forgot-password")
     public ResponseEntity<ApiResponse<Map<String, String>>> forgotPassword(
-            @Valid @RequestBody ForgotPasswordRequest request) {
+            @Valid @RequestBody ForgotPasswordRequest request,
+            HttpServletRequest httpRequest) {
+        String ip = extractClientIp(httpRequest);
+        String emailKey = request.email().trim().toLowerCase(Locale.ROOT);
+        enforceAuthRateLimit(
+                "auth:forgot:ip:" + ip,
+                5,
+                Duration.ofMinutes(5),
+                "Too many password reset requests. Please try again later."
+        );
+        enforceAuthRateLimit(
+                "auth:forgot:email:" + emailKey,
+                5,
+                Duration.ofMinutes(5),
+                "Too many password reset requests for this email. Please try again later."
+        );
         Map<String, String> payload = authService.requestPasswordReset(request);
         return ResponseEntity.ok(ApiResponse.ok(payload.getOrDefault("message", "Reset link processed"), payload));
     }
@@ -154,11 +197,26 @@ public class AuthController {
         return ResponseEntity.ok(ApiResponse.ok("All other sessions signed out"));
     }
 
-    private String resolveRefreshToken(String cookieToken, RefreshTokenRequest bodyRequest) {
-        if (StringUtils.hasText(cookieToken)) {
-            return cookieToken;
+    private String resolveCookieRefreshToken(String cookieToken) {
+        return StringUtils.hasText(cookieToken) ? cookieToken : null;
+    }
+
+    private void enforceAuthRateLimit(String bucketKey, int maxRequests, Duration window, String message) {
+        if (rateLimitService != null) {
+            rateLimitService.enforce(bucketKey, maxRequests, window, message);
         }
-        return bodyRequest != null ? bodyRequest.refreshToken() : null;
+    }
+
+    private String extractClientIp(HttpServletRequest request) {
+        if (request == null) {
+            return "unknown";
+        }
+        String forwarded = request.getHeader("X-Forwarded-For");
+        if (StringUtils.hasText(forwarded)) {
+            int commaIdx = forwarded.indexOf(',');
+            return (commaIdx > 0 ? forwarded.substring(0, commaIdx) : forwarded).trim();
+        }
+        return StringUtils.hasText(request.getRemoteAddr()) ? request.getRemoteAddr() : "unknown";
     }
 
     private ResponseCookie buildRefreshCookie(String token, Duration maxAge) {

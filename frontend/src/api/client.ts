@@ -1,14 +1,12 @@
+import type { User } from '../types';
+
 const API_BASE_URL = '/api/v1';
 
-let activeAccessToken: string | null = sessionStorage.getItem('worksphere_token');
+// Access token stays strictly in client JS memory (never written to sessionStorage/localStorage).
+let activeAccessToken: string | null = null;
 
 export const setAccessToken = (token: string | null) => {
   activeAccessToken = token;
-  if (token) {
-    sessionStorage.setItem('worksphere_token', token);
-  } else {
-    sessionStorage.removeItem('worksphere_token');
-  }
 };
 
 export const getAccessToken = () => activeAccessToken;
@@ -17,10 +15,15 @@ interface RequestOptions extends RequestInit {
   skipAuth?: boolean;
 }
 
-// Global deduplicated token refresh promise to prevent duplicate refresh calls (e.g. StrictMode, parallel queries)
-let activeRefreshPromise: Promise<string | null> | null = null;
+export interface RefreshSessionResult {
+  accessToken: string | null;
+  user: User | null;
+}
 
-export const requestTokenRefresh = async (): Promise<string | null> => {
+// Global deduplicated token refresh promise to prevent duplicate refresh calls (e.g. StrictMode, parallel queries)
+let activeRefreshPromise: Promise<RefreshSessionResult> | null = null;
+
+export const requestSessionRefresh = async (): Promise<RefreshSessionResult> => {
   if (activeRefreshPromise) {
     return activeRefreshPromise;
   }
@@ -35,29 +38,30 @@ export const requestTokenRefresh = async (): Promise<string | null> => {
 
       if (refreshRes.ok) {
         const refreshData = await refreshRes.json();
-        const newToken = refreshData.data.accessToken;
+        const newToken = refreshData.data?.accessToken ?? null;
+        const user = (refreshData.data?.user as User | undefined) ?? null;
         setAccessToken(newToken);
-        if (refreshData.data.user) {
-          sessionStorage.setItem('worksphere_user', JSON.stringify(refreshData.data.user));
-        }
-        return newToken;
-      } else {
-        setAccessToken(null);
-        sessionStorage.removeItem('worksphere_user');
-        window.dispatchEvent(new CustomEvent('auth:expired'));
-        return null;
+        return { accessToken: newToken, user };
       }
+
+      setAccessToken(null);
+      window.dispatchEvent(new CustomEvent('auth:expired'));
+      return { accessToken: null, user: null };
     } catch {
       setAccessToken(null);
-      sessionStorage.removeItem('worksphere_user');
       window.dispatchEvent(new CustomEvent('auth:expired'));
-      return null;
+      return { accessToken: null, user: null };
     } finally {
       activeRefreshPromise = null;
     }
   })();
 
   return activeRefreshPromise;
+};
+
+export const requestTokenRefresh = async (): Promise<string | null> => {
+  const result = await requestSessionRefresh();
+  return result.accessToken;
 };
 
 export async function apiFetch<T>(endpoint: string, options: RequestOptions = {}): Promise<T> {

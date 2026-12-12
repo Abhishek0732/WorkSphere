@@ -171,5 +171,11 @@ class AuthControllerIntegrationTest {
         mockMvc.perform(post("/api/v1/auth/refresh")
                         .cookie(rotatedCookie))
                 .andExpect(status().isUnauthorized());
+
+        // Json-body refresh tokens must not bypass HttpOnly cookie enforcement
+        mockMvc.perform(post("/api/v1/auth/refresh")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"refreshToken\":\"arbitrary-body-token\"}"))
+                .andExpect(status().isUnauthorized());
     }
 }

@@ -1,22 +1,9 @@
 import React, { useMemo, useState } from 'react';
 import { UserAvatar } from '../../components/UserAvatar';
 import { CustomSelect } from '../../components/TaskDetailControls';
+import { getPriorityBadge } from './TaskCard';
 import type { ProjectStage, Task, TaskPriority } from '../../types';
 import { ChevronLeft, ChevronRight, Clock, ArrowUpDown } from 'lucide-react';
-
-const getPriorityBadge = (priority: TaskPriority) => {
-  switch (priority) {
-    case 'URGENT':
-      return 'bg-rose-100 text-rose-700 border border-rose-200';
-    case 'HIGH':
-      return 'bg-amber-100 text-amber-700 border border-amber-200';
-    case 'MEDIUM':
-      return 'bg-blue-100 text-blue-700 border border-blue-200';
-    case 'LOW':
-    default:
-      return 'bg-slate-100 text-slate-700 border border-slate-200';
-  }
-};
 
 interface ProjectViewProps {
   tasks: Task[];

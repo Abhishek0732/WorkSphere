@@ -1,5 +1,9 @@
 # WorkSphere – Full Stack Project Plan
 
+> **Implementation Status Snapshot (Synced with Main):**
+> - **Implemented:** Multi-tenant Workspaces/Projects/Tasks, Custom Kanban Stages, List & Calendar Views, Subtasks, Labels, Attachments (MySQL `MEDIUMTEXT`), Task Watchers/Cloning/Keys, Comment Replies/Reactions/@mentions, Forgot/Reset Password + Active Sessions, Global Quick Search (`Ctrl+K`), User Preferences & Scheduled Due Reminders, Default Dark Mode, Analytics Charts & CSV Export, Gemini AI Streaming Assistant + History + Confirmed Actions, Flyway `V1`–`V8`, Docker Compose, GitHub Actions CI, **Redis** (Auth/AI rate limiting & SSE Pub/Sub), **Real-Time SSE** (implemented in place of WebSocket).
+> - **Deferred / Not Implemented (Future Scale Phase):** Apache Kafka event streaming, S3/MinIO external Object Storage (currently Base64 in `MEDIUMTEXT` capped at 2 MB), Testcontainers & Playwright E2E suite.
+
 ## 1. Project Overview
 
 **Project Name:** WorkSphere  

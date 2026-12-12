@@ -25,6 +25,7 @@ import com.worksphere.ai.repository.AiConversationRepository;
 import com.worksphere.ai.repository.AiMessageRepository;
 import com.worksphere.common.exception.BadRequestException;
 import com.worksphere.common.exception.ResourceNotFoundException;
+import com.worksphere.common.service.RateLimitService;
 import com.worksphere.task.dto.CreateTaskRequest;
 import com.worksphere.task.dto.TaskResponse;
 import com.worksphere.task.dto.UpdateTaskStatusRequest;
@@ -32,6 +33,7 @@ import com.worksphere.task.enums.TaskPriority;
 import com.worksphere.task.service.TaskService;
 import com.worksphere.user.entity.User;
 import com.worksphere.user.repository.UserRepository;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
@@ -98,6 +100,9 @@ public class AiChatService {
 
     @Autowired(required = false)
     private AiMessageRepository messageRepository;
+
+    @Autowired(required = false)
+    private RateLimitService rateLimitService;
 
     @Autowired(required = false)
     private TaskService taskService;
@@ -349,6 +354,16 @@ public class AiChatService {
     }
 
     private void enforceRateLimit(UUID userId) {
+        String message = "Too many AI requests. Please wait a moment before asking again.";
+        if (rateLimitService != null) {
+            rateLimitService.enforce(
+                    "ai:query:" + userId,
+                    MAX_REQUESTS_PER_MINUTE,
+                    Duration.ofMillis(RATE_LIMIT_WINDOW_MS),
+                    message
+            );
+            return;
+        }
         long now = System.currentTimeMillis();
         Deque<Long> timestamps = rateLimitWindows.computeIfAbsent(userId, k -> new ArrayDeque<>());
         synchronized (timestamps) {
@@ -356,7 +371,7 @@ public class AiChatService {
                 timestamps.pollFirst();
             }
             if (timestamps.size() >= MAX_REQUESTS_PER_MINUTE) {
-                throw new BadRequestException("Too many AI requests. Please wait a moment before asking again.");
+                throw new BadRequestException(message);
             }
             timestamps.addLast(now);
         }

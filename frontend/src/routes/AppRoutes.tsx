@@ -1,23 +1,57 @@
-import React, { useEffect } from 'react';
+import React, { Suspense, lazy, useEffect } from 'react';
 import { Routes, Route, Navigate, matchPath, useLocation } from 'react-router-dom';
 import { ProtectedRoute } from './ProtectedRoute';
 import { Layout } from '../components/Layout';
 import { formatDocumentTitle } from '../hooks/useDocumentTitle';
 
-import { LoginPage } from '../features/auth/LoginPage';
-import { RegisterPage } from '../features/auth/RegisterPage';
-import { ForgotPasswordPage } from '../features/auth/ForgotPasswordPage';
-import { ResetPasswordPage } from '../features/auth/ResetPasswordPage';
-import { DashboardPage } from '../features/dashboard/DashboardPage';
-import { WorkspacesPage } from '../features/workspace/WorkspacesPage';
-import { WorkspaceDetailsPage } from '../features/workspace/WorkspaceDetailsPage';
-import { InvitationsPage } from '../features/workspace/InvitationsPage';
-import { ProjectsPage } from '../features/projects/ProjectsPage';
-import { ProjectDetailsPage } from '../features/projects/ProjectDetailsPage';
-import { MyTasksPage } from '../features/tasks/MyTasksPage';
-import { NotificationsPage } from '../features/notifications/NotificationsPage';
-import { AnalyticsPage } from '../features/analytics/AnalyticsPage';
-import { ProfilePage } from '../features/profile/ProfilePage';
+const LoginPage = lazy(() =>
+  import('../features/auth/LoginPage').then((m) => ({ default: m.LoginPage }))
+);
+const RegisterPage = lazy(() =>
+  import('../features/auth/RegisterPage').then((m) => ({ default: m.RegisterPage }))
+);
+const ForgotPasswordPage = lazy(() =>
+  import('../features/auth/ForgotPasswordPage').then((m) => ({ default: m.ForgotPasswordPage }))
+);
+const ResetPasswordPage = lazy(() =>
+  import('../features/auth/ResetPasswordPage').then((m) => ({ default: m.ResetPasswordPage }))
+);
+const DashboardPage = lazy(() =>
+  import('../features/dashboard/DashboardPage').then((m) => ({ default: m.DashboardPage }))
+);
+const WorkspacesPage = lazy(() =>
+  import('../features/workspace/WorkspacesPage').then((m) => ({ default: m.WorkspacesPage }))
+);
+const WorkspaceDetailsPage = lazy(() =>
+  import('../features/workspace/WorkspaceDetailsPage').then((m) => ({
+    default: m.WorkspaceDetailsPage,
+  }))
+);
+const InvitationsPage = lazy(() =>
+  import('../features/workspace/InvitationsPage').then((m) => ({ default: m.InvitationsPage }))
+);
+const ProjectsPage = lazy(() =>
+  import('../features/projects/ProjectsPage').then((m) => ({ default: m.ProjectsPage }))
+);
+const ProjectDetailsPage = lazy(() =>
+  import('../features/projects/ProjectDetailsPage').then((m) => ({
+    default: m.ProjectDetailsPage,
+  }))
+);
+const MyTasksPage = lazy(() =>
+  import('../features/tasks/MyTasksPage').then((m) => ({ default: m.MyTasksPage }))
+);
+const NotificationsPage = lazy(() =>
+  import('../features/notifications/NotificationsPage').then((m) => ({
+    default: m.NotificationsPage,
+  }))
+);
+const AnalyticsPage = lazy(() =>
+  import('../features/analytics/AnalyticsPage').then((m) => ({ default: m.AnalyticsPage }))
+);
+const ProfilePage = lazy(() =>
+  import('../features/profile/ProfilePage').then((m) => ({ default: m.ProfilePage }))
+);
 
 const ROUTE_TITLES: Array<{ pattern: string; title: string }> = [
   { pattern: '/login', title: 'Sign In' },
@@ -48,38 +82,48 @@ const RouteTitleManager: React.FC = () => {
   return null;
 };
 
+const RouteFallback: React.FC = () => (
+  <div className="flex min-h-[260px] items-center justify-center">
+    <div className="h-7 w-7 animate-spin rounded-full border-2 border-indigo-600 border-t-transparent" />
+  </div>
+);
+
 export const AppRoutes: React.FC = () => {
   return (
     <>
       <RouteTitleManager />
-      <Routes>
-        {/* Public Authentication Routes */}
-        <Route path="/login" element={<LoginPage />} />
-        <Route path="/register" element={<RegisterPage />} />
-        <Route path="/forgot-password" element={<ForgotPasswordPage />} />
-        <Route path="/reset-password" element={<ResetPasswordPage />} />
+      <Suspense fallback={<RouteFallback />}>
+        <Routes>
+          {/* Public Authentication Routes */}
+          <Route path="/login" element={<LoginPage />} />
+          <Route path="/register" element={<RegisterPage />} />
+          <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+          <Route path="/reset-password" element={<ResetPasswordPage />} />
 
-        {/* Protected WorkSphere Application */}
-        <Route element={<ProtectedRoute />}>
-          <Route element={<Layout />}>
-            <Route path="/" element={<Navigate to="/dashboard" replace />} />
-            <Route path="/dashboard" element={<DashboardPage />} />
-            <Route path="/workspaces" element={<WorkspacesPage />} />
-            <Route path="/workspaces/:id" element={<WorkspaceDetailsPage />} />
-            <Route path="/invitations" element={<InvitationsPage />} />
-            <Route path="/projects" element={<ProjectsPage />} />
-            <Route path="/projects/:id" element={<ProjectDetailsPage />} />
-            <Route path="/projects/:id/tasks/:taskId" element={<ProjectDetailsPage />} />
-            <Route path="/my-tasks" element={<MyTasksPage />} />
-            <Route path="/notifications" element={<NotificationsPage />} />
-            <Route path="/analytics" element={<AnalyticsPage />} />
-            <Route path="/profile" element={<ProfilePage />} />
+          {/* Protected WorkSphere Application */}
+          <Route element={<ProtectedRoute />}>
+            <Route element={<Layout />}>
+              <Route path="/" element={<Navigate to="/dashboard" replace />} />
+              <Route path="/dashboard" element={<DashboardPage />} />
+              <Route path="/workspaces" element={<WorkspacesPage />} />
+              <Route path="/workspaces/:id" element={<WorkspaceDetailsPage />} />
+              <Route path="/invitations" element={<InvitationsPage />} />
+              <Route path="/projects" element={<ProjectsPage />} />
+              <Route path="/projects/:id" element={<ProjectDetailsPage />}>
+                <Route index element={null} />
+                <Route path="tasks/:taskId" element={null} />
+              </Route>
+              <Route path="/my-tasks" element={<MyTasksPage />} />
+              <Route path="/notifications" element={<NotificationsPage />} />
+              <Route path="/analytics" element={<AnalyticsPage />} />
+              <Route path="/profile" element={<ProfilePage />} />
+            </Route>
           </Route>
-        </Route>
 
-        {/* Wildcard Fallback */}
-        <Route path="*" element={<Navigate to="/dashboard" replace />} />
-      </Routes>
+          {/* Wildcard Fallback */}
+          <Route path="*" element={<Navigate to="/dashboard" replace />} />
+        </Routes>
+      </Suspense>
     </>
   );
 };

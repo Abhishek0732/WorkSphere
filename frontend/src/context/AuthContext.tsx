@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
 import { authApi } from '../api/endpoints';
-import { setAccessToken, requestTokenRefresh } from '../api/client';
+import { requestSessionRefresh, setAccessToken } from '../api/client';
 import type { User } from '../types';
 
 interface AuthContextType {
@@ -16,29 +16,17 @@ interface AuthContextType {
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  // Restore user from sessionStorage immediately so there is zero redirect flicker on page refresh
-  const [user, setUser] = useState<User | null>(() => {
-    try {
-      const cached = sessionStorage.getItem('worksphere_user');
-      return cached ? JSON.parse(cached) : null;
-    } catch {
-      return null;
-    }
-  });
-
-  // If user & token already exist in session, we do not block initial rendering
-  const [isLoading, setIsLoading] = useState<boolean>(() => {
-    return !sessionStorage.getItem('worksphere_token') || !sessionStorage.getItem('worksphere_user');
-  });
+  const [user, setUser] = useState<User | null>(null);
+  const [isLoading, setIsLoading] = useState<boolean>(true);
 
   const initAuth = async () => {
     try {
-      const token = await requestTokenRefresh();
-      if (token) {
-        const cached = sessionStorage.getItem('worksphere_user');
-        if (cached) {
-          setUser(JSON.parse(cached));
-        }
+      const { accessToken, user: refreshedUser } = await requestSessionRefresh();
+      if (accessToken && refreshedUser) {
+        setUser(refreshedUser);
+      } else if (accessToken) {
+        const me = await authApi.me();
+        setUser(me);
       } else {
         setUser(null);
       }
@@ -54,7 +42,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     const handleAuthExpired = () => {
       setAccessToken(null);
-      sessionStorage.removeItem('worksphere_user');
       setUser(null);
     };
 
@@ -65,14 +52,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const login = async (email: string, pass: string) => {
     const res = await authApi.login({ email, password: pass });
     setAccessToken(res.accessToken);
-    sessionStorage.setItem('worksphere_user', JSON.stringify(res.user));
     setUser(res.user);
   };
 
   const register = async (name: string, email: string, pass: string) => {
     const res = await authApi.register({ name, email, password: pass });
     setAccessToken(res.accessToken);
-    sessionStorage.setItem('worksphere_user', JSON.stringify(res.user));
     setUser(res.user);
   };
 
@@ -83,7 +68,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       // ignore network errors on logout
     } finally {
       setAccessToken(null);
-      sessionStorage.removeItem('worksphere_user');
       setUser(null);
     }
   };
@@ -91,17 +75,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const refreshUser = async () => {
     try {
       const me = await authApi.me();
-      const updatedUser: User = {
-        id: me.id,
-        name: me.name,
-        email: me.email,
-        role: me.role,
-        status: me.status,
-        avatarUrl: me.avatarUrl,
-        createdAt: me.createdAt,
-      };
-      sessionStorage.setItem('worksphere_user', JSON.stringify(updatedUser));
-      setUser(updatedUser);
+      setUser(me);
     } catch {
       // ignore
     }

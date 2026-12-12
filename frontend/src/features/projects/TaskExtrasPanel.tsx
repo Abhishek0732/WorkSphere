@@ -44,9 +44,14 @@ export const TaskExtrasPanel: React.FC<TaskExtrasPanelProps> = ({
   const [isCreatingLabel, setIsCreatingLabel] = useState(false);
   const [newLabelName, setNewLabelName] = useState('');
   const [newLabelColor, setNewLabelColor] = useState(LABEL_COLORS[0]);
+  const [labelError, setLabelError] = useState<string | null>(null);
+  const [subtaskError, setSubtaskError] = useState<string | null>(null);
 
   useEffect(() => {
     setTaskLabels(task.labels || []);
+    setLabelError(null);
+    setSubtaskError(null);
+    setUploadError(null);
   }, [task.id, task.labels]);
 
   const loadExtras = async () => {
@@ -63,6 +68,7 @@ export const TaskExtrasPanel: React.FC<TaskExtrasPanelProps> = ({
   }, [task.id]);
 
   const handleToggleLabel = async (labelId: string) => {
+    setLabelError(null);
     const exists = taskLabels.some((l) => l.id === labelId);
     const nextIds = exists
       ? taskLabels.filter((l) => l.id !== labelId).map((l) => l.id)
@@ -71,14 +77,15 @@ export const TaskExtrasPanel: React.FC<TaskExtrasPanelProps> = ({
       const updated = await labelApi.setTaskLabels(task.id, nextIds);
       setTaskLabels(updated);
       await onTaskMetaChanged();
-    } catch {
-      // ignore
+    } catch (err: unknown) {
+      setLabelError(err instanceof Error ? err.message : 'Unable to update task labels');
     }
   };
 
   const handleCreateLabel = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newLabelName.trim()) return;
+    setLabelError(null);
     try {
       const created = await labelApi.create(task.projectId, {
         name: newLabelName.trim(),
@@ -94,13 +101,14 @@ export const TaskExtrasPanel: React.FC<TaskExtrasPanelProps> = ({
       setTaskLabels(updated);
       await onTaskMetaChanged();
     } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : 'Unable to create label');
+      setLabelError(err instanceof Error ? err.message : 'Unable to create label');
     }
   };
 
   const handleAddSubtask = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newSubtaskTitle.trim() || savingSubtask) return;
+    setSubtaskError(null);
     try {
       setSavingSubtask(true);
       const created = await subtaskApi.create(task.id, newSubtaskTitle.trim());
@@ -108,7 +116,7 @@ export const TaskExtrasPanel: React.FC<TaskExtrasPanelProps> = ({
       setNewSubtaskTitle('');
       await onTaskMetaChanged();
     } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : 'Unable to create subtask');
+      setSubtaskError(err instanceof Error ? err.message : 'Unable to create subtask');
     } finally {
       setSavingSubtask(false);
     }
@@ -184,7 +192,7 @@ export const TaskExtrasPanel: React.FC<TaskExtrasPanelProps> = ({
       await attachmentApi.delete(att.id);
       setAttachments((prev) => prev.filter((a) => a.id !== att.id));
     } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : 'Failed to delete attachment');
+      setUploadError(err instanceof Error ? err.message : 'Failed to delete attachment');
     }
   };
 
@@ -270,6 +278,10 @@ export const TaskExtrasPanel: React.FC<TaskExtrasPanelProps> = ({
             </button>
           </form>
         )}
+
+        {labelError && (
+          <p className="text-xs font-medium text-rose-600">{labelError}</p>
+        )}
       </div>
 
       {/* Subtasks Checklist */}
@@ -341,6 +353,10 @@ export const TaskExtrasPanel: React.FC<TaskExtrasPanelProps> = ({
             <span>Add</span>
           </button>
         </form>
+
+        {subtaskError && (
+          <p className="text-xs font-medium text-rose-600">{subtaskError}</p>
+        )}
       </div>
 
       {/* File Attachments */}

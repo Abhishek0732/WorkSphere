@@ -38,6 +38,7 @@ import com.worksphere.workspace.entity.WorkspaceMember;
 import com.worksphere.workspace.service.WorkspaceAccessService;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -167,6 +168,7 @@ public class TaskCollaborationService {
     public List<LabelDto> updateTaskLabels(UUID taskId, UpdateTaskLabelsRequest request, UUID currentUserId) {
         Task task = requireAccessibleTask(taskId, currentUserId);
         UUID projectId = task.getProject().getId();
+        UUID workspaceId = task.getProject().getWorkspace().getId();
 
         Set<UUID> requestedIds = new HashSet<>(request.labelIds());
         List<ProjectLabel> projectLabels = projectLabelRepository.findAllByProjectIdOrderByNameAsc(projectId);
@@ -182,14 +184,19 @@ public class TaskCollaborationService {
         taskLabelRepository.deleteAllByTaskId(taskId);
         List<TaskLabel> newMappings = new ArrayList<>();
         for (UUID labelId : requestedIds) {
-            newMappings.add(TaskLabel.builder().taskId(taskId).labelId(labelId).build());
+            newMappings.add(TaskLabel.builder()
+                    .taskId(taskId)
+                    .labelId(labelId)
+                    .label(allowedById.get(labelId))
+                    .build());
         }
-        taskLabelRepository.saveAll(newMappings);
-        broadcast(task, "LABELS_UPDATED");
+        taskLabelRepository.saveAllAndFlush(newMappings);
+        broadcast(workspaceId, projectId, taskId, "LABELS_UPDATED");
 
-        return taskLabelRepository.findAllByTaskIdWithLabel(taskId)
-                .stream()
-                .map(tl -> toLabelDto(tl.getLabel()))
+        return requestedIds.stream()
+                .map(allowedById::get)
+                .sorted(Comparator.comparing(ProjectLabel::getName, String.CASE_INSENSITIVE_ORDER))
+                .map(this::toLabelDto)
                 .toList();
     }
 
@@ -347,10 +354,14 @@ public class TaskCollaborationService {
     }
 
     private void broadcast(Task task, String type) {
+        broadcast(task.getProject().getWorkspace().getId(), task.getProject().getId(), task.getId(), type);
+    }
+
+    private void broadcast(UUID workspaceId, UUID projectId, UUID taskId, String type) {
         realtimeEventService.sendToWorkspaceMembers(
-                task.getProject().getWorkspace().getId(),
+                workspaceId,
                 "board_updated",
-                Map.of("type", type, "projectId", task.getProject().getId(), "taskId", task.getId())
+                Map.of("type", type, "projectId", projectId, "taskId", taskId)
         );
     }
 
