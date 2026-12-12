@@ -22,14 +22,30 @@ jobs:
           distribution: 'temurin'
           cache: maven
 
-      - name: Make Maven Wrapper Executable
-        run: chmod +x backend/mvnw
+      - name: Cache Maven Wrapper
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/wrapper
+          key: ${{ runner.os }}-maven-wrapper-${{ hashFiles('backend/.mvn/wrapper/maven-wrapper.properties') }}
+          restore-keys: |
+            ${{ runner.os }}-maven-wrapper-
+
+      - name: Prepare Maven Executable
+        run: |
+          chmod +x backend/mvnw
+          cd backend
+          if ./mvnw -v >/dev/null 2>&1; then
+            echo "MVN_CMD=./mvnw" >> "$GITHUB_ENV"
+          else
+            echo "Maven Wrapper download failed; falling back to system mvn"
+            echo "MVN_CMD=mvn" >> "$GITHUB_ENV"
+          fi
 
       - name: Run Backend Tests
-        run: cd backend && ./mvnw test
+        run: cd backend && $MVN_CMD -B test
 
       - name: Package Backend JAR
-        run: cd backend && ./mvnw package -DskipTests
+        run: cd backend && $MVN_CMD -B package -DskipTests
 
   frontend-build:
     name: Frontend Typecheck & Build
