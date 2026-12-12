@@ -6,9 +6,11 @@ import com.worksphere.auth.dto.ChangePasswordRequest;
 import com.worksphere.auth.dto.ForgotPasswordRequest;
 import com.worksphere.auth.dto.LoginRequest;
 import com.worksphere.auth.dto.RegisterRequest;
+import com.worksphere.auth.dto.ResendVerificationRequest;
 import com.worksphere.auth.dto.ResetPasswordRequest;
 import com.worksphere.auth.dto.SessionResponse;
 import com.worksphere.auth.dto.UpdateProfileRequest;
+import com.worksphere.auth.dto.VerifyEmailRequest;
 import com.worksphere.auth.service.AuthService;
 import com.worksphere.common.dto.ApiResponse;
 import com.worksphere.common.exception.ForbiddenException;
@@ -74,12 +76,61 @@ public class AuthController {
                 "Too many registration attempts. Please try again shortly."
         );
         AuthResult result = authService.register(request);
+        if (result.refreshToken() == null) {
+            return ResponseEntity.status(HttpStatus.CREATED)
+                    .body(ApiResponse.ok(
+                            "Registration successful. Please verify your email address to sign in.",
+                            result.response()
+                    ));
+        }
+
         ResponseCookie cookie = buildRefreshCookie(result.refreshToken(),
                 Duration.ofMillis(jwtService.getRefreshTokenExpirationMs()));
 
         return ResponseEntity.status(HttpStatus.CREATED)
                 .header(HttpHeaders.SET_COOKIE, cookie.toString())
                 .body(ApiResponse.ok("Registration successful", result.response()));
+    }
+
+    @PostMapping("/verify-email")
+    public ResponseEntity<ApiResponse<AuthResponse>> verifyEmail(
+            @Valid @RequestBody VerifyEmailRequest request,
+            HttpServletRequest httpRequest) {
+        enforceAuthRateLimit(
+                "auth:verify_email:" + extractClientIp(httpRequest),
+                15,
+                Duration.ofMinutes(5),
+                "Too many email verification attempts. Please wait a few minutes."
+        );
+        AuthResult result = authService.verifyEmail(request);
+        ResponseCookie cookie = buildRefreshCookie(result.refreshToken(),
+                Duration.ofMillis(jwtService.getRefreshTokenExpirationMs()));
+
+        return ResponseEntity.ok()
+                .header(HttpHeaders.SET_COOKIE, cookie.toString())
+                .body(ApiResponse.ok("Email verified successfully", result.response()));
+    }
+
+    @PostMapping("/resend-verification")
+    public ResponseEntity<ApiResponse<Map<String, String>>> resendVerification(
+            @Valid @RequestBody ResendVerificationRequest request,
+            HttpServletRequest httpRequest) {
+        String ip = extractClientIp(httpRequest);
+        String emailKey = request.email().trim().toLowerCase(Locale.ROOT);
+        enforceAuthRateLimit(
+                "auth:resend_verify:ip:" + ip,
+                5,
+                Duration.ofMinutes(5),
+                "Too many verification email requests. Please wait a few minutes."
+        );
+        enforceAuthRateLimit(
+                "auth:resend_verify:ip_email:" + ip + ":" + emailKey,
+                3,
+                Duration.ofMinutes(5),
+                "Too many verification email requests for this account. Please wait a few minutes."
+        );
+        Map<String, String> payload = authService.resendVerification(request);
+        return ResponseEntity.ok(ApiResponse.ok(payload.getOrDefault("message", "Verification link sent"), payload));
     }
 
     @PostMapping("/login")

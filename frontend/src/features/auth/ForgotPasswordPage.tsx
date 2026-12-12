@@ -41,7 +41,7 @@ export const ForgotPasswordPage: React.FC = () => {
           </div>
           <h2 className="mt-4 text-2xl font-bold tracking-tight text-slate-900">Forgot Password</h2>
           <p className="mt-1.5 text-sm text-slate-500">
-            Enter your account email to generate a secure password reset token.
+            Enter your account email to receive a password reset link.
           </p>
         </div>
 

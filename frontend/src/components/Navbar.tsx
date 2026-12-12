@@ -112,7 +112,7 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenMobileMenu }) => {
       .get()
       .then((prefs) => {
         if (prefs.theme === 'dark' || prefs.theme === 'light') {
-          setTheme(prefs.theme);
+          setTheme(prefs.theme, false);
         }
       })
       .catch(() => {

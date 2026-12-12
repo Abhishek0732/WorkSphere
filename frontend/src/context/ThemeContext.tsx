@@ -6,7 +6,7 @@ type Theme = 'light' | 'dark';
 
 interface ThemeContextValue {
   theme: Theme;
-  setTheme: (next: Theme) => void;
+  setTheme: (next: Theme, persist?: boolean) => void;
   toggleTheme: () => void;
 }
 
@@ -34,9 +34,9 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     localStorage.setItem(STORAGE_KEY, theme);
   }, [theme]);
 
-  const setTheme = (next: Theme) => {
+  const setTheme = (next: Theme, persist = true) => {
     setThemeState(next);
-    if (getAccessToken()) {
+    if (persist && getAccessToken()) {
       preferencesApi.update({ theme: next }).catch(() => {
         // local preference already applied
       });

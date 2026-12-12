@@ -22,6 +22,9 @@ spring:
     enabled: true
     locations: classpath:db/migration
 
+  mail:
+    host: ""
+
 app:
   jwt:
     secret: dGVzdC1qd3Qtc2VjcmV0LWtleS1mb3Itd29ya3NwaGVyZS1pbnRlZ3JhdGlvbi10ZXN0cy0yNTYtYml0cw==
@@ -31,6 +34,9 @@ app:
     allowed-origins: http://localhost:5173
   cookie:
     secure: false
+  auth:
+    expose-dev-reset-token: false
+    email-verification-required: true
   redis:
     enabled: false
   ai:

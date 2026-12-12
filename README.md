@@ -45,8 +45,8 @@ Modern software teams often juggle disconnected tools for project tracking, task
 
 ### Security, Preferences, Reminders & Theme UX
 - **JWT + Cookie-Only Refresh Rotation**: Short-lived JWT access tokens stored strictly in client JavaScript memory (restored on page reload via the `/auth/refresh` `HttpOnly`, `SameSite=Lax` cookie — no browser Web Storage token persistence) paired with SHA-256 hashed opaque refresh tokens and reuse detection.
-- **Production Secret Guard & Redis Rate Limiting**: Non-`dev` profiles fail fast on startup via `JwtSecretStartupValidator` if `JWT_SECRET` is missing or left at the dev default, `COOKIE_SECURE` toggles HTTPS-only cookies, and `RateLimitService` enforces sliding-window rate limits on `/auth/login`, `/auth/register`, `/auth/forgot-password`, and `/api/v1/ai/*` via Redis (with in-memory fallback when Redis is disabled).
-- **Forgot / Reset Password Flow**: Cryptographically random, 30-minute expiring reset tokens (`password_reset_tokens`) that invalidate prior active sessions upon reset.
+- **Production Secret Guard & Redis Rate Limiting**: Non-`dev` profiles fail fast on startup via `JwtSecretStartupValidator` if `JWT_SECRET` is missing or left at the dev default (and `AuthExposureStartupValidator` forbids exposing dev tokens outside `dev`/`test`), `COOKIE_SECURE` toggles HTTPS-only cookies, and `RateLimitService` enforces sliding-window rate limits on `/auth/login`, `/auth/register`, `/auth/forgot-password`, `/auth/reset-password`, `/auth/verify-email`, `/auth/resend-verification`, and `/api/v1/ai/*` via Redis (with in-memory fallback when Redis is disabled).
+- **Email Verification & Password Reset Flows**: Registration issues SHA-256 hashed 24-hour verification tokens (`email_verification_tokens`) over SMTP (`spring-boot-starter-mail` when `MAIL_HOST` is configured, with non-failing fallback logging in local dev), blocking unverified logins until confirmed via `/verify-email` or `/auth/resend-verification`; Forgot / Reset Password uses 30-minute expiring reset tokens (`password_reset_tokens`) that invalidate prior active sessions upon reset.
 - **Active Session Management**: View active browser/device sessions (`GET /api/v1/auth/sessions`), identify the current session, revoke individual sessions, or sign out all other devices remotely.
 - **Notification Preferences & Due-Date Reminders**: Per-user mute controls (`user_preferences`) respected by `NotificationService`, paired with a scheduled 24-hour due-date reminder job (`DueDateReminderScheduler` with `@EnableScheduling`).
 - **Default Dark Mode & Viewport-Locked Scrollable Grids**: Opens cleanly in **Dark Mode** across all pages (including Auth screens with a quick Light/Dark toggle persisted via `ThemeContext` and `user_preferences`), paired with independently scrollable data grids and sticky headers so headers, filters, and pagination never scroll out of view.
@@ -64,9 +64,9 @@ Modern software teams often juggle disconnected tools for project tracking, task
 
 | Layer | Technologies |
 |---|---|
-| **Backend** | Java 21, Spring Boot 3.4.5, Spring Security, Spring Data JPA, Hibernate, Spring Scheduling |
+| **Backend** | Java 21, Spring Boot 3.4.5, Spring Security, Spring Data JPA, Hibernate, Spring Scheduling, Spring Mail |
 | **Real-Time & AI** | Google Gemini API (`gemini-2.5-flash`), Function Calling, Server-Sent Events (`SseEmitter`), Redis Pub/Sub (`worksphere:events`) |
-| **Database & Cache** | MySQL 8.x (InnoDB, UUID `CHAR(36)` Primary Keys), Flyway Migrations (`V1`–`V9`), Redis 7 (Rate Limiting & SSE Pub/Sub) |
+| **Database & Cache** | MySQL 8.x (InnoDB, UUID `CHAR(36)` Primary Keys), Flyway Migrations (`V1`–`V10`), Redis 7 (Rate Limiting & SSE Pub/Sub) |
 | **Security** | JWT (`jjwt` 0.12.6), Startup Secret Validator, BCrypt Hashing, CORS, Cookie-Only `HttpOnly` Refresh Tokens, Redis Rate Limiter |
 | **API Documentation** | OpenAPI 3.0, Swagger UI (`springdoc-openapi`) |
 | **Testing** | JUnit 5, Mockito, Spring Security Test, H2 In-Memory DB (`MODE=MySQL`) |
@@ -102,20 +102,21 @@ WorkSphere is structured as a **Modular Monolith** for clean domain boundaries, 
 │  Repositories (Spring Data JPA / Hibernate, ddl-auto: validate)      │
 └───────────────────────────────┬──────────────────────────────────────┘
                                 ▼
-                  [ MySQL 8 Relational Database ] (Flyway V1–V9)
+                  [ MySQL 8 Relational Database ] (Flyway V1–V10)
 ```
 
 ---
 
 ## 5. Relational Database Design (ER Overview)
 
-All entities use UUID (`CHAR(36)`) primary keys with foreign keys, cascade rules, and query indexes managed via Flyway (`V1`–`V9`):
+All entities use UUID (`CHAR(36)`) primary keys with foreign keys, cascade rules, and query indexes managed via Flyway (`V1`–`V10`):
 
 ```mermaid
 erDiagram
     users ||--o{ workspaces : owns
     users ||--o{ workspace_members : joins
     users ||--o{ refresh_tokens : holds
+    users ||--o{ email_verification_tokens : verifies
     users ||--o{ password_reset_tokens : requests
     users ||--|| user_preferences : configures
     users ||--o{ ai_conversations : starts
@@ -162,8 +163,8 @@ WorkSphere/
 │   │   └── ai/                # Gemini client, persistent AI conversations & proposal tools
 │   ├── src/main/resources/
 │   │   ├── application.yml
-│   │   └── db/migration/      # Flyway SQL migrations (V1 to V9)
-│   ├── src/test/java/         # JUnit 5 & Mockito unit + integration tests (75 tests)
+│   │   └── db/migration/      # Flyway SQL migrations (V1 to V10)
+│   ├── src/test/java/         # JUnit 5 & Mockito unit + integration tests (82 tests)
 │   ├── pom.xml
 │   └── Dockerfile
 │
@@ -174,7 +175,7 @@ WorkSphere/
 │   │   ├── components/        # Layout, Navbar, Sidebar, GlobalSearchModal, ConfirmDialog, RichTextEditor
 │   │   ├── features/
 │   │   │   ├── ai/            # AiAssistantWidget (streaming, history drawer, confirm actions)
-│   │   │   ├── auth/          # Login, Register, ForgotPassword, ResetPassword, AuthThemeToggle
+│   │   │   ├── auth/          # Login, Register, VerifyEmail, ForgotPassword, ResetPassword, AuthThemeToggle
 │   │   │   ├── dashboard/     # Workspace & deliverables overview
 │   │   │   ├── workspace/     # WorkspacesPage, WorkspaceDetailsPage + modular Projects/Members/Activity/Invites/Analytics tabs, InvitationsPage
 │   │   │   ├── projects/      # ProjectsPage, ProjectDetailsPage, KanbanBoard, TaskCard, TaskDetailModal, ProjectViews, ProjectTeamModal
@@ -206,7 +207,7 @@ WorkSphere/
 
 ## 7. Key API Modules Overview
 
-- **Auth & Sessions (`/api/v1/auth`):** `/register`, `/login`, `/refresh`, `/logout`, `/me`, `/password`, `/forgot-password`, `/reset-password`, `/sessions`, `/sessions/{id}`
+- **Auth & Sessions (`/api/v1/auth`):** `/register`, `/verify-email`, `/resend-verification`, `/login`, `/refresh`, `/logout`, `/me`, `/password`, `/forgot-password`, `/reset-password`, `/sessions`, `/sessions/{id}`
 - **Preferences (`/api/v1/users/me/preferences`):** `GET`, `PUT` (notification mutes & theme)
 - **Workspaces & Invites (`/api/v1/workspaces`, `/api/v1/invitations`):** CRUD, member roles, `DELETE /workspaces/{id}/members/me`, `GET /workspaces/{id}/activities`, pending invites & token accept/decline
 - **Projects & Stages (`/api/v1/projects`, `/api/v1/stages`):** CRUD, team members (`GET/POST/PUT/DELETE`), custom stage CRUD & reorder, project labels (`GET/POST /projects/{id}/labels`)
@@ -235,7 +236,7 @@ cd backend
 # Optional: enable the WorkSphere AI Assistant via Gemini API
 export GEMINI_API_KEY="your-gemini-api-key"   # PowerShell: $env:GEMINI_API_KEY="your-gemini-api-key"
 
-# Run all backend unit & integration tests (75 tests on embedded H2 in MySQL mode)
+# Run all backend unit & integration tests (82 tests on embedded H2 in MySQL mode)
 ./mvnw test
 
 # Start the Spring Boot backend
@@ -265,7 +266,7 @@ npm run lint
 
 ## 9. Docker Deployment
 
-To launch the full stack (MySQL, Redis, Spring Boot backend, and Nginx frontend) with containers, copy `.env.example` to `.env`, set required secrets (`JWT_SECRET` at least 32 chars, plus `DB_PASSWORD`, `COOKIE_SECURE=true` behind HTTPS, and optional `GEMINI_API_KEY`):
+To launch the full stack (MySQL, Redis, Spring Boot backend, and Nginx frontend) with containers, copy `.env.example` to `.env`, set required secrets (`JWT_SECRET` at least 32 chars, plus `DB_PASSWORD`, `COOKIE_SECURE=true` behind HTTPS, optional `MAIL_*` SMTP credentials + `APP_FRONTEND_URL` for email verification/reset links, and optional `GEMINI_API_KEY`):
 
 ```bash
 docker compose up --build -d
@@ -289,4 +290,4 @@ docker compose down
 - **Cryptographically Hardened Auth & Sessions**: Strictly in-memory short-lived JWTs paired with cookie-only SHA-256 hashed refresh tokens, reuse detection, startup `JWT_SECRET` validation on non-`dev` profiles, Redis auth/AI rate limiting, and per-device session revocation.
 - **Horizontal-Ready Real-Time & Scalable Storage Trade-Offs**: Multi-node SSE fan-out via Redis Pub/Sub (`worksphere:events`); v1 media (attachments up to 2 MB, avatars, pasted screenshots) is intentionally stored in MySQL `MEDIUMTEXT` for self-contained deployment, with an S3/MinIO object-storage abstraction planned for high-volume scale.
 - **Code-Split Frontend & Confirmation-Gated AI**: Lazy-loaded React routes with modular board/workspace tabs and safe confirmation-gated Gemini AI proposal cards (`propose_create_task`, `propose_move_task_stage`).
-- **Schema Integrity & Future Verification Roadmap**: Flyway (`V1`–`V9`) with Hibernate `ddl-auto: validate` verified by 75 JUnit/Mockito/Spring integration tests on H2 `MODE=MySQL`; MySQL Testcontainers integration tests and Playwright E2E flows remain the next testing milestone.
+- **Schema Integrity & Future Verification Roadmap**: Flyway (`V1`–`V10`) with Hibernate `ddl-auto: validate` verified by 82 JUnit/Mockito/Spring integration tests on H2 `MODE=MySQL`; MySQL Testcontainers integration tests and Playwright E2E flows remain the next testing milestone.

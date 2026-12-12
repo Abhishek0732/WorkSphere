@@ -41,6 +41,20 @@ export const authApi = {
   register: (body: { name: string; email: string; password: string }) =>
     apiFetch<AuthResponse>('/auth/register', { method: 'POST', body: JSON.stringify(body), skipAuth: true }),
 
+  verifyEmail: (token: string) =>
+    apiFetch<AuthResponse>('/auth/verify-email', {
+      method: 'POST',
+      body: JSON.stringify({ token }),
+      skipAuth: true,
+    }),
+
+  resendVerification: (email: string) =>
+    apiFetch<{ message: string; verificationToken?: string }>('/auth/resend-verification', {
+      method: 'POST',
+      body: JSON.stringify({ email }),
+      skipAuth: true,
+    }),
+
   login: (body: { email: string; password: string }) =>
     apiFetch<AuthResponse>('/auth/login', { method: 'POST', body: JSON.stringify(body), skipAuth: true }),
 

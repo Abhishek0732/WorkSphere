@@ -7,14 +7,17 @@ export interface User {
   email: string;
   role: Role;
   status: UserStatus;
+  emailVerified?: boolean;
   avatarUrl?: string;
   createdAt: string;
 }
 
 export interface AuthResponse {
-  accessToken: string;
-  tokenType: string;
+  accessToken: string | null;
+  tokenType: string | null;
   expiresInMs: number;
+  verificationRequired?: boolean;
+  devVerificationToken?: string | null;
   user: User;
 }
 

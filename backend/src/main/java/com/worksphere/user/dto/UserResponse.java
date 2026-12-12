@@ -11,6 +11,7 @@ public record UserResponse(
         String email,
         Role role,
         UserStatus status,
+        boolean emailVerified,
         String avatarUrl,
         Instant createdAt
 ) {

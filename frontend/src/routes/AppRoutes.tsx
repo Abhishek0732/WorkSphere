@@ -10,6 +10,9 @@ const LoginPage = lazy(() =>
 const RegisterPage = lazy(() =>
   import('../features/auth/RegisterPage').then((m) => ({ default: m.RegisterPage }))
 );
+const VerifyEmailPage = lazy(() =>
+  import('../features/auth/VerifyEmailPage').then((m) => ({ default: m.VerifyEmailPage }))
+);
 const ForgotPasswordPage = lazy(() =>
   import('../features/auth/ForgotPasswordPage').then((m) => ({ default: m.ForgotPasswordPage }))
 );
@@ -56,6 +59,7 @@ const ProfilePage = lazy(() =>
 const ROUTE_TITLES: Array<{ pattern: string; title: string }> = [
   { pattern: '/login', title: 'Sign In' },
   { pattern: '/register', title: 'Create Account' },
+  { pattern: '/verify-email', title: 'Verify Email' },
   { pattern: '/forgot-password', title: 'Forgot Password' },
   { pattern: '/reset-password', title: 'Reset Password' },
   { pattern: '/dashboard', title: 'Dashboard' },
@@ -97,6 +101,7 @@ export const AppRoutes: React.FC = () => {
           {/* Public Authentication Routes */}
           <Route path="/login" element={<LoginPage />} />
           <Route path="/register" element={<RegisterPage />} />
+          <Route path="/verify-email" element={<VerifyEmailPage />} />
           <Route path="/forgot-password" element={<ForgotPasswordPage />} />
           <Route path="/reset-password" element={<ResetPasswordPage />} />
 

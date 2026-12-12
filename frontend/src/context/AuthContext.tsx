@@ -1,14 +1,15 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
 import { authApi } from '../api/endpoints';
 import { requestSessionRefresh, setAccessToken } from '../api/client';
-import type { User } from '../types';
+import type { AuthResponse, User } from '../types';
 
 interface AuthContextType {
   user: User | null;
   isAuthenticated: boolean;
   isLoading: boolean;
   login: (email: string, pass: string) => Promise<void>;
-  register: (name: string, email: string, pass: string) => Promise<void>;
+  register: (name: string, email: string, pass: string) => Promise<AuthResponse>;
+  verifyEmail: (token: string) => Promise<void>;
   logout: () => Promise<void>;
   refreshUser: () => Promise<void>;
 }
@@ -55,10 +56,24 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setUser(res.user);
   };
 
-  const register = async (name: string, email: string, pass: string) => {
+  const register = async (name: string, email: string, pass: string): Promise<AuthResponse> => {
     const res = await authApi.register({ name, email, password: pass });
-    setAccessToken(res.accessToken);
-    setUser(res.user);
+    if (!res.verificationRequired && res.accessToken) {
+      setAccessToken(res.accessToken);
+      setUser(res.user);
+    } else {
+      setAccessToken(null);
+      setUser(null);
+    }
+    return res;
+  };
+
+  const verifyEmail = async (token: string) => {
+    const res = await authApi.verifyEmail(token);
+    if (res.accessToken) {
+      setAccessToken(res.accessToken);
+      setUser(res.user);
+    }
   };
 
   const logout = async () => {
@@ -91,6 +106,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         isLoading,
         login,
         register,
+        verifyEmail,
         logout,
         refreshUser,
       }}

@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
+import { authApi } from '../../api/endpoints';
 import { AuthThemeToggle } from './AuthThemeToggle';
-import { CheckSquare, Lock, Mail } from 'lucide-react';
+import { CheckCircle2, CheckSquare, Lock, Mail, RotateCw } from 'lucide-react';
 
 export const LoginPage: React.FC = () => {
   const { login } = useAuth();
@@ -13,10 +14,17 @@ export const LoginPage: React.FC = () => {
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [needsVerification, setNeedsVerification] = useState(false);
+  const [resending, setResending] = useState(false);
+  const [resendInfo, setResendInfo] = useState<string | null>(null);
+  const [devVerifyToken, setDevVerifyToken] = useState<string | null>(null);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    setNeedsVerification(false);
+    setResendInfo(null);
+    setDevVerifyToken(null);
     setSubmitting(true);
 
     try {
@@ -25,9 +33,30 @@ export const LoginPage: React.FC = () => {
       const target = fromLocation ? `${fromLocation.pathname}${fromLocation.search || ''}` : '/dashboard';
       navigate(target, { replace: true });
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Invalid credentials');
+      const msg = err instanceof Error ? err.message : 'Invalid credentials';
+      setError(msg);
+      if (msg.toLowerCase().includes('verify your email')) {
+        setNeedsVerification(true);
+      }
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handleResendVerification = async () => {
+    if (!email.trim() || resending) return;
+    setResending(true);
+    setResendInfo(null);
+    try {
+      const res = await authApi.resendVerification(email.trim());
+      setResendInfo(res?.message || 'Verification link sent.');
+      if (res?.verificationToken) {
+        setDevVerifyToken(res.verificationToken);
+      }
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Unable to resend verification email');
+    } finally {
+      setResending(false);
     }
   };
 
@@ -48,8 +77,35 @@ export const LoginPage: React.FC = () => {
         </div>
 
         {error && (
-          <div className="rounded-lg bg-rose-50 p-3.5 text-sm text-rose-700 border border-rose-200">
-            {error}
+          <div className="rounded-lg bg-rose-50 p-3.5 text-sm text-rose-700 border border-rose-200 space-y-2.5">
+            <p>{error}</p>
+            {needsVerification && (
+              <button
+                type="button"
+                onClick={handleResendVerification}
+                disabled={resending}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-60 cursor-pointer"
+              >
+                <RotateCw className={`h-3.5 w-3.5 ${resending ? 'animate-spin' : ''}`} />
+                <span>{resending ? 'Sending link...' : 'Resend verification email'}</span>
+              </button>
+            )}
+          </div>
+        )}
+
+        {resendInfo && (
+          <div className="rounded-xl bg-emerald-50 p-3.5 text-xs text-emerald-800 border border-emerald-200 space-y-2">
+            <p className="font-semibold">{resendInfo}</p>
+            {devVerifyToken && (
+              <button
+                type="button"
+                onClick={() => navigate(`/verify-email?token=${encodeURIComponent(devVerifyToken)}`)}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 cursor-pointer"
+              >
+                <CheckCircle2 className="h-3.5 w-3.5" />
+                <span>Verify Account Now</span>
+              </button>
+            )}
           </div>
         )}
 
